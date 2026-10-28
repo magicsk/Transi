@@ -1,5 +1,6 @@
 package eu.magicsk.transi
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Paint
@@ -58,6 +59,7 @@ import org.maplibre.android.location.LocationComponentActivationOptions
 import org.maplibre.android.location.LocationComponentOptions
 import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.maps.SupportMapFragment
 import org.maplibre.android.style.expressions.Expression.get
@@ -140,6 +142,8 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         super.onViewCreated(view, savedInstanceState)
         val binding = FragmentMapBinding.bind(view)
         this.binding = binding
+        // Hidden until the tiles have drawn, so the empty surface never shows; then it fades in.
+        binding.mapContainer.alpha = 0f
         val sheet = BottomSheetBehavior.from<View>(binding.mapSheet)
         this.sheet = sheet
         // Restored afterwards with the view state when it was open.
@@ -277,6 +281,12 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         }
     }
 
+    /** Fades the map in once, the first time its tiles have drawn or the fallback runs out. */
+    private fun revealMap() {
+        val container = binding?.mapContainer ?: return
+        if (container.alpha < 1f) container.animate().alpha(1f).setDuration(if (ValueAnimator.areAnimatorsEnabled()) 180L else 0L).start()
+    }
+
     private fun onMapReady(mapLibreMap: MapLibreMap) {
         val binding = binding ?: return
         map = mapLibreMap
@@ -286,6 +296,20 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         mapLibreMap.moveCamera(
             CameraUpdateFactory.newCameraPosition(camera ?: CameraPosition.Builder().target(DEFAULT_MAP_CENTER).zoom(DEFAULT_ZOOM).build())
         )
+        // Offline the tiles never finish loading, so the map shows after a second anyway.
+        (childFragmentManager.findFragmentById(R.id.mapContainer)?.view as? MapView)?.let { mapView ->
+            mapView.addOnDidFinishRenderingMapListener(object : MapView.OnDidFinishRenderingMapListener {
+                override fun onDidFinishRenderingMap(fully: Boolean) {
+                    if (!fully) return
+                    mapView.removeOnDidFinishRenderingMapListener(this)
+                    revealMap()
+                }
+            })
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            delay(1000L)
+            revealMap()
+        }
         mainViewModel.actualLocation.value?.takeIf { follow }?.let {
             mapLibreMap.moveCamera(CameraUpdateFactory.newLatLng(LatLng(it.latitude, it.longitude)))
         }
