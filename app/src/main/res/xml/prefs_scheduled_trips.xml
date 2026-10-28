@@ -28,6 +28,7 @@
             app:useSimpleSummaryProvider="true" />
 
         <Preference
+            android:layout="@layout/preference_footer"
             app:iconSpaceReserved="false"
             app:selectable="false"
             app:summary="@string/scheduled_trips_settings_note" />
