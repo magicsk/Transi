@@ -44,6 +44,7 @@ import eu.magicsk.transi.data.models.delayText
 import eu.magicsk.transi.data.models.departureEnded
 import eu.magicsk.transi.data.models.liveAlertMinutes
 import eu.magicsk.transi.data.models.matches
+import eu.magicsk.transi.data.models.notificationLines
 import eu.magicsk.transi.data.models.plannerGson
 import eu.magicsk.transi.data.models.reminderText
 import eu.magicsk.transi.data.models.remainingText
@@ -389,17 +390,19 @@ class LiveUpdatesService : Service() {
         ended(TRIP_NOTIFICATION_ID)
     }
 
-    /** The trip arrived (or would have, after a missed ride): its last step stays until 5 minutes after the arrival. */
+    /**
+     * The trip arrived (or ended 10 minutes after it would have, after a missed ride): its last step stays for 5 minutes, or
+     * until 5 minutes after the soonest other connection leaves.
+     */
     private fun onTripEnded(last: TripState) {
         trip = null
         stopLocation()
         ended(TRIP_NOTIFICATION_ID)
-        val remaining = Duration.between(Instant.now(), last.time.plusSeconds(300)).toMillis()
-        if (remaining > 0) {
-            notificationManager.notify(
-                TRIP_NOTIFICATION_ID, tripNotification(last, null).setAutoCancel(true).setTimeoutAfter(remaining).build(),
-            )
-        }
+        val now = Instant.now()
+        val remaining = Duration.between(now, maxOf(last.time, now).plusSeconds(300)).toMillis()
+        notificationManager.notify(
+            TRIP_NOTIFICATION_ID, tripNotification(last, null).setAutoCancel(true).setTimeoutAfter(remaining).build(),
+        )
     }
 
     private suspend fun searchAlternatives(from: Stop, to: Stop, at: Instant): List<Journey> =
@@ -498,16 +501,9 @@ class LiveUpdatesService : Service() {
                 else -> R.color.table_grey
             },
         )
-        val detail = (alert?.body ?: state.detail).resolve(this)
         val delay = state.delay?.let { minutes -> delayText(minutes, "online").let { (res, value) -> getString(res, value) } }
-        val lines = listOfNotNull(
-            detail,
-            listOfNotNull(clock(state.time), delay).joinToString(" · "),
-            state.lastStop?.let { getString(R.string.live_updates_last_stop, it) },
-            state.warning?.let { getString(it.text) },
-            // The likely missed change's alert already names it.
-            state.alternative?.resolve(this)?.takeIf { it != detail },
-        )
+        val lines = state.notificationLines(alert, listOfNotNull(clock(state.time), delay).joinToString(" · ")) { it.resolve(this) }
+        val detail = lines.first()
         val text = lines.joinToString("\n")
         val progress = state.progress?.let { (it * 100).roundToInt() }
         return NotificationCompat.Builder(this, channel(alert != null))

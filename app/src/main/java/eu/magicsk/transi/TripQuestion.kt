@@ -25,6 +25,8 @@ import kotlinx.coroutines.launch
 class TripQuestion private constructor(private val activity: AppCompatActivity, private val trips: FollowedTrips) : DefaultLifecycleObserver {
     private val id = ++created
     private var dialog: AlertDialog? = null
+    /** The ride [dialog] asks about, which a refresh may swap for another while it shows. */
+    private var asked: Int? = null
     private var watching: Job? = null
 
     override fun onStart(owner: LifecycleOwner) {
@@ -58,9 +60,11 @@ class TripQuestion private constructor(private val activity: AppCompatActivity, 
         dialog?.let {
             it.setTitle(title)
             it.setMessage(message)
+            asked = part
             return
         }
-        if (part == putAway) return
+        // A screen going away would only flash it.
+        if (part == putAway || activity.isFinishing) return
         val shown = MaterialAlertDialogBuilder(activity)
             .setTitle(title)
             .setMessage(message)
@@ -71,10 +75,11 @@ class TripQuestion private constructor(private val activity: AppCompatActivity, 
         shown.setOnDismissListener {
             if (dialog !== shown) return@setOnDismissListener
             dialog = null
-            putAway = part
+            putAway = asked
         }
         shown.show()
         dialog = shown
+        asked = part
     }
 
     private fun dismiss() {
