@@ -47,6 +47,7 @@ import eu.magicsk.transi.data.models.JourneyStep
 import eu.magicsk.transi.data.models.MapFocus
 import eu.magicsk.transi.data.models.Part
 import eu.magicsk.transi.data.models.PartStop
+import eu.magicsk.transi.data.models.ScheduledTrip
 import eu.magicsk.transi.data.models.StopsState
 import eu.magicsk.transi.data.models.TicketCoverage
 import eu.magicsk.transi.data.models.TransferBuffer
@@ -56,12 +57,12 @@ import eu.magicsk.transi.data.models.TripState
 import eu.magicsk.transi.data.models.TripStep
 import eu.magicsk.transi.data.models.TripWarning
 import eu.magicsk.transi.data.models.ZoneChange
+import eu.magicsk.transi.data.models.canStart
 import eu.magicsk.transi.data.models.delayColor
 import eu.magicsk.transi.data.models.delayMinutes
 import eu.magicsk.transi.data.models.delayText
 import eu.magicsk.transi.data.models.expected
 import eu.magicsk.transi.data.models.hasArrived
-import eu.magicsk.transi.data.models.isLive
 import eu.magicsk.transi.data.models.legStops
 import eu.magicsk.transi.data.models.lines
 import eu.magicsk.transi.data.models.minutes
@@ -79,6 +80,7 @@ import eu.magicsk.transi.databinding.TripDetailAlternativeBinding
 import eu.magicsk.transi.databinding.TripDetailStepBinding
 import eu.magicsk.transi.databinding.TripDetailSummaryBinding
 import eu.magicsk.transi.databinding.TripDetailTimelineBinding
+import eu.magicsk.transi.repository.ScheduledTrips
 import eu.magicsk.transi.util.clock
 import eu.magicsk.transi.util.customizeLineText
 import eu.magicsk.transi.util.getLineColor
@@ -91,11 +93,31 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/** What the trip's one button does (iOS StartTripButton.Action). */
+enum class TripAction { END, START, SCHEDULE, CANCEL_SCHEDULE }
+
 /**
- * The Start/End trip button and, while this journey is followed, its step and missed ride (iOS StartTripButton,
- * LiveStepView and MissedRideView). [canStart] while a leg is live, from an hour before the journey leaves.
+ * The trip button and, while this journey is followed, its step and missed ride (iOS StartTripButton, LiveStepView and
+ * MissedRideView). [action] is null without a ride, or once the journey arrived and is not followed.
  */
-data class TripControls(val followed: FollowedTrip?, val canStart: Boolean, val notificationsOn: Boolean)
+data class TripControls(val followed: FollowedTrip?, val action: TripAction?, val scheduled: ScheduledTrip?, val notificationsOn: Boolean)
+
+/** A wrapping row of [lines]' badges. */
+fun FlexboxLayout.addLineBadges(lines: List<String>) {
+    val density = resources.displayMetrics.density
+    lines.forEach { line ->
+        addView(TextView(context).apply {
+            typeface = ResourcesCompat.getFont(context, R.font.roboto_bold)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            isSingleLine = true
+            customizeLineText(this, line, context, context.resources)
+        }, FlexboxLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = (4 * density).roundToInt()
+            topMargin = (2 * density).roundToInt()
+            bottomMargin = (2 * density).roundToInt()
+        })
+    }
+}
 
 /** A row of the trip detail sheet: the summary, then the steps, then each ride's stops (iOS TripDetailSheet). */
 sealed interface TripDetailRow {
@@ -163,8 +185,17 @@ fun tripDetailRows(state: TripDetailState, coverage: TicketCoverage, notificatio
         current = !timeline && step == current,
     )
 
-    val trip = TripControls(state.followed, parts.any { it.isLive(state.now, null) }, notificationsOn)
-    val rows = mutableListOf<TripDetailRow>(TripDetailRow.Summary(journey, delays, coverage, journey.hasArrived(state.now, delays), trip))
+    val arrived = journey.hasArrived(state.now, delays)
+    val action = when {
+        state.followed != null -> TripAction.END
+        // As on iOS, no trip without a ride, nor once it arrived, a late vehicle included.
+        journey.rideCount == 0 || arrived -> null
+        journey.canStart(state.now) -> TripAction.START
+        state.scheduled != null -> TripAction.CANCEL_SCHEDULE
+        else -> TripAction.SCHEDULE
+    }
+    val trip = TripControls(state.followed, action, state.scheduled, notificationsOn)
+    val rows = mutableListOf<TripDetailRow>(TripDetailRow.Summary(journey, delays, coverage, arrived, trip))
     rows += TripDetailRow.Header(R.string.trip_detail_steps)
     steps.mapTo(rows) { step ->
         when (step) {
@@ -214,8 +245,8 @@ fun tripDetailRows(state: TripDetailState, coverage: TicketCoverage, notificatio
 }
 
 /**
- * The trip detail sheet's list. Taps focus the map ([onFocus]), retry a leg's stops, show the stops in between, start or
- * end following the trip, keep following it after a missed ride, or follow another connection instead.
+ * The trip detail sheet's list. Taps focus the map ([onFocus]), retry a leg's stops, show the stops in between, start,
+ * end or schedule following the trip, keep following it after a missed ride, or follow another connection instead.
  */
 class TripDetailAdapter(
     private val onFocus: (MapFocus) -> Unit,
@@ -223,6 +254,8 @@ class TripDetailAdapter(
     private val onToggle: (Int) -> Unit,
     private val onStartTrip: () -> Unit,
     private val onEndTrip: () -> Unit,
+    private val onScheduleTrip: () -> Unit,
+    private val onCancelSchedule: () -> Unit,
     private val onKeepFollowing: () -> Unit,
     private val onAlternative: (Journey) -> Unit,
 ) : ListAdapter<TripDetailRow, RecyclerView.ViewHolder>(TripDetailRowDiff) {
@@ -384,7 +417,7 @@ class TripDetailAdapter(
 
         bindMissed(b, journey, row.trip.followed?.missed, texts)
         b.tripSummaryActions.isVisible = journey.rideCount > 0
-        bindTripButton(b, row.trip, row.arrived)
+        bindTripButton(b, row.trip)
         b.tripSummaryTicket.bind(row.coverage)
         if (row.arrived) b.tripSummaryTicket.isVisible = false
         b.tripSummaryArrived.isVisible = row.arrived
@@ -472,18 +505,7 @@ class TripDetailAdapter(
             val lastDelay = parts.lastOrNull { !it.isWalk }?.delaySeconds
             val lines = alternative.lines().map { it ?: "?" }
             val row = TripDetailAlternativeBinding.inflate(inflater, list, false)
-            lines.forEach { line ->
-                row.alternativeLines.addView(TextView(context).apply {
-                    typeface = ResourcesCompat.getFont(context, R.font.roboto_bold)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                    isSingleLine = true
-                    customizeLineText(this, line, context, context.resources)
-                }, FlexboxLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = (4 * density).roundToInt()
-                    topMargin = (2 * density).roundToInt()
-                    bottomMargin = (2 * density).roundToInt()
-                })
-            }
+            row.alternativeLines.addLineBadges(lines)
             row.alternativeTimes.text = TextUtils.expandTemplate(
                 context.getText(R.string.trip_detail_route), texts.time(ride.startDeparture, ride.delaySeconds), texts.time(last.endArrival, lastDelay),
             )
@@ -505,32 +527,55 @@ class TripDetailAdapter(
     }
 
     /**
-     * Start trip, disabled with the reason while notifications are off or no leg is live yet; End trip while this
-     * journey is followed, also once it arrived.
+     * The one button: filled to start or schedule, which notifications being off disables with the reason; outlined to end
+     * the trip, also once it arrived, or to cancel its schedule. Its note says what happens.
      */
-    private fun bindTripButton(b: TripDetailSummaryBinding, trip: TripControls, arrived: Boolean) {
+    private fun bindTripButton(b: TripDetailSummaryBinding, trip: TripControls) {
         val context = b.root.context
-        val followed = trip.followed != null
-        b.tripSummaryTrip.isVisible = followed || !arrived
-        b.tripSummaryStartTrip.isVisible = !followed
-        b.tripSummaryEndTrip.isVisible = followed
-        b.tripSummaryStartTrip.isEnabled = trip.notificationsOn && trip.canStart
+        val action = trip.action
+        val filled = action == TripAction.START || action == TripAction.SCHEDULE
+        val scheduling = action == TripAction.SCHEDULE
+        val cancelling = action == TripAction.CANCEL_SCHEDULE
+        b.tripSummaryTrip.isVisible = action != null
+        b.tripSummaryStartTrip.isVisible = filled
+        b.tripSummaryEndTrip.isVisible = !filled
+        b.tripSummaryStartTrip.isEnabled = trip.notificationsOn
+        b.tripSummaryStartTrip.setText(if (scheduling) R.string.scheduled_trip_schedule else R.string.trip_start)
+        b.tripSummaryEndTrip.setText(if (cancelling) R.string.scheduled_trip_cancel else R.string.trip_end)
         val note = when {
-            followed -> R.string.trip_running
-            !trip.notificationsOn -> R.string.trip_notifications_off
-            !trip.canStart -> R.string.trip_not_live_yet
+            action == TripAction.END -> context.getString(R.string.trip_running)
+            !trip.notificationsOn -> context.getString(R.string.trip_notifications_off)
+            trip.scheduled != null -> scheduledNote(context, trip.scheduled)
+            // What scheduling it now would do: without an exact alarm, only the reminder.
+            scheduling -> ScheduledTrips.leadMinutes(context).let { (start, reminder) ->
+                start?.let { context.getString(R.string.scheduled_trip_note, it) }
+                    ?: reminder?.let { context.getString(R.string.scheduled_trip_note_reminder_only, it) }
+            }
             else -> null
         }
         b.tripSummaryTripNote.isVisible = note != null
-        note?.let(b.tripSummaryTripNote::setText)
-        b.tripSummaryStartTrip.setOnClickListener { onStartTrip() }
-        b.tripSummaryEndTrip.setOnClickListener { onEndTrip() }
+        b.tripSummaryTripNote.text = note
+        b.tripSummaryStartTrip.setOnClickListener { if (scheduling) onScheduleTrip() else onStartTrip() }
+        b.tripSummaryEndTrip.setOnClickListener { if (cancelling) onCancelSchedule() else onEndTrip() }
         ViewCompat.replaceAccessibilityAction(
-            b.tripSummaryStartTrip, AccessibilityActionCompat.ACTION_CLICK, context.getString(R.string.trip_start_action), null,
+            b.tripSummaryStartTrip, AccessibilityActionCompat.ACTION_CLICK,
+            context.getString(if (scheduling) R.string.scheduled_trip_schedule_action else R.string.trip_start_action), null,
         )
         ViewCompat.replaceAccessibilityAction(
-            b.tripSummaryEndTrip, AccessibilityActionCompat.ACTION_CLICK, context.getString(R.string.trip_end_action), null,
+            b.tripSummaryEndTrip, AccessibilityActionCompat.ACTION_CLICK,
+            context.getString(if (cancelling) R.string.scheduled_trip_cancel_action else R.string.trip_end_action), null,
         )
+    }
+
+    private fun scheduledNote(context: Context, trip: ScheduledTrip): String? {
+        val starts = trip.startsAt?.let { dayAndTime(context, it) }
+        val reminds = trip.remindsAt?.let { dayAndTime(context, it) }
+        return when {
+            starts != null && reminds != null -> context.getString(R.string.scheduled_trip_note_start_reminder, starts, reminds)
+            starts != null -> context.getString(R.string.scheduled_trip_note_start, starts)
+            reminds != null -> context.getString(R.string.scheduled_trip_note_reminder, reminds)
+            else -> null
+        }
     }
 
     /** Each leg's share of the journey in its line colour, at least a minute; walks grey; line labels where they fit. */

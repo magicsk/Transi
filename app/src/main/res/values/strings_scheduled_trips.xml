@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The trip button in the trip detail while the journey is too far off to start (iOS StartTripButton). -->
+    <string name="scheduled_trip_schedule">Schedule trip</string>
+    <string name="scheduled_trip_cancel">Cancel scheduled trip</string>
+    <string name="scheduled_trip_schedule_action">Set the trip up to follow it shortly before departure</string>
+    <string name="scheduled_trip_cancel_action">Remove the trip and its reminder</string>
+    <string name="scheduled_trip_note">It starts %d min before departure.</string>
+    <!-- Without exact alarms (Android 12/12L), the trip doesn't start by itself. -->
+    <string name="scheduled_trip_note_reminder_only">You get a reminder %d min before departure.</string>
+    <string name="scheduled_trip_note_start_reminder">Starts at %1$s, with a reminder at %2$s.</string>
+    <string name="scheduled_trip_note_start">Starts at %s.</string>
+    <string name="scheduled_trip_note_reminder">You get a reminder at %s.</string>
+
+    <!-- The reminder notification, and the alert of a trip its alarm started. -->
+    <string name="scheduled_trip_reminders_channel">Trip reminders</string>
+    <string name="scheduled_trip_reminders_channel_description">Tells you when to leave for a scheduled trip.</string>
+    <string name="scheduled_trip_leave_in">Leave in %d min</string>
+    <string name="scheduled_trip_leave_now">Leave now</string>
+    <string name="scheduled_trip_reminder_body">Line %1$s from %2$s at %3$s. Tap to follow your trip live.</string>
+    <string name="scheduled_trip_view">View trip</string>
+
+    <!-- The trip planner's entry and its sheet. -->
+    <string name="scheduled_trips">Scheduled trips</string>
+    <string name="scheduled_trips_count">Scheduled trips: %d</string>
+    <string name="scheduled_trips_action">Show them, where you can cancel them</string>
+    <string name="scheduled_trip_times">%1$s – %2$s</string>
+    <string name="scheduled_trip_spoken">Line %1$s, %2$s to %3$s, %4$s</string>
+    <string name="scheduled_trip_cancel_spoken">Cancel the trip %1$s to %2$s, %3$s</string>
+
+    <!-- Settings -->
+    <string name="scheduled_trips_reminder">Reminder</string>
+    <string name="scheduled_trips_settings_note">These apply to trips you schedule from now on.</string>
+    <string name="scheduled_trips_off">Off</string>
+    <string name="scheduled_trips_5">5 min before</string>
+    <string name="scheduled_trips_10">10 min before</string>
+    <string name="scheduled_trips_15">15 min before</string>
+    <string name="scheduled_trips_20">20 min before</string>
+    <string name="scheduled_trips_30">30 min before</string>
+    <string-array name="scheduled_trips_reminder_entries">
+        <item>@string/scheduled_trips_off</item>
+        <item>@string/scheduled_trips_5</item>
+        <item>@string/scheduled_trips_10</item>
+        <item>@string/scheduled_trips_15</item>
+        <item>@string/scheduled_trips_20</item>
+        <item>@string/scheduled_trips_30</item>
+    </string-array>
+    <string-array name="scheduled_trips_reminder_values" translatable="false">
+        <item>0</item>
+        <item>5</item>
+        <item>10</item>
+        <item>15</item>
+        <item>20</item>
+        <item>30</item>
+    </string-array>
+    <string-array name="scheduled_trips_start_entries">
+        <item>@string/scheduled_trips_5</item>
+        <item>@string/scheduled_trips_10</item>
+        <item>@string/scheduled_trips_15</item>
+        <item>@string/scheduled_trips_20</item>
+        <item>@string/scheduled_trips_30</item>
+    </string-array>
+    <string-array name="scheduled_trips_start_values" translatable="false">
+        <item>5</item>
+        <item>10</item>
+        <item>15</item>
+        <item>20</item>
+        <item>30</item>
+    </string-array>
+</resources>

@@ -65,6 +65,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
             R.xml.prefs_notification_triggers,
             R.xml.prefs_timetables,
             R.xml.prefs_trip_planner,
+            R.xml.prefs_scheduled_trips,
             R.xml.prefs_my_pass,
             R.xml.prefs_developer,
         )

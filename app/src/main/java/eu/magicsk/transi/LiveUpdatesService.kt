@@ -1,6 +1,7 @@
 package eu.magicsk.transi
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -44,6 +45,7 @@ import eu.magicsk.transi.data.models.departureEnded
 import eu.magicsk.transi.data.models.liveAlertMinutes
 import eu.magicsk.transi.data.models.matches
 import eu.magicsk.transi.data.models.plannerGson
+import eu.magicsk.transi.data.models.reminderText
 import eu.magicsk.transi.data.models.remainingText
 import eu.magicsk.transi.data.models.resolve
 import eu.magicsk.transi.data.models.shortRemainingText
@@ -53,6 +55,7 @@ import eu.magicsk.transi.repository.DataRepository
 import eu.magicsk.transi.repository.FollowedTrips
 import eu.magicsk.transi.repository.IdsbkSession
 import eu.magicsk.transi.repository.LiveBoard
+import eu.magicsk.transi.repository.ScheduledTrips
 import eu.magicsk.transi.timetable.OfflineRoutingEngine
 import eu.magicsk.transi.util.Prefs
 import eu.magicsk.transi.util.clock
@@ -77,11 +80,12 @@ import kotlin.math.roundToInt
  * table Live Activity), each on its stop's shared [LiveBoard], and one trip step by step until it arrives ([TripFollower],
  * the iOS trip Live Activity). The trip's notification, else the first departure's, keeps the service in the
  * foreground, so it survives the app being swiped away; it stops itself once nothing is followed. Started only from a
- * visible screen, the notifications, or the system restarting it for a saved trip; it runs on the main thread.
+ * visible screen, the notifications, a scheduled trip's alarm, or the system restarting it for a saved trip; it runs on
+ * the main thread. Following a journey removes its [ScheduledTrips] entry, however it started.
  *
  * A trip uses the location while the precise location is allowed: started from the app on screen, the service may run
  * as a `location` foreground service, which keeps receiving it in the background without the background location
- * permission.
+ * permission. A trip started in the background gets it once the app comes on screen.
  */
 @AndroidEntryPoint
 class LiveUpdatesService : Service() {
@@ -96,6 +100,9 @@ class LiveUpdatesService : Service() {
 
     @Inject
     lateinit var followedTrips: FollowedTrips
+
+    @Inject
+    lateinit var scheduledTrips: ScheduledTrips
 
     private val scope = MainScope()
     private val boards = mutableMapOf<Int, LiveBoard>()
@@ -148,7 +155,16 @@ class LiveUpdatesService : Service() {
                 if (departure != null && stop != null) follow(departure, stop)
             }
             ACTION_STOP -> followed.firstOrNull { it.notificationId == intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0) }?.let(::end)
-            ACTION_START_TRIP -> intent.getStringExtra(EXTRA_JOURNEY)?.let { startTrip(plannerGson.fromJson(it, Journey::class.java), fromApp = true) }
+            ACTION_START_TRIP -> intent.getStringExtra(EXTRA_JOURNEY)?.let { json ->
+                val journey = plannerGson.fromJson(json, Journey::class.java)
+                if (intent.getBooleanExtra(EXTRA_SCHEDULED, false)) {
+                    // Its alarm starts it with the alert the user otherwise gets from a reminder. The receiver checked it is
+                    // still scheduled; bailing here would break the foreground start it already asked for.
+                    startTrip(journey, fromApp = isOnScreen(), alert = journey.reminderText(Instant.now()))
+                } else {
+                    startTrip(journey, fromApp = true)
+                }
+            }
             ACTION_END_TRIP -> endTrip()
             ACTION_KEEP_FOLLOWING -> trip?.keepFollowing()
             // From the app as it starts, or the system restarting the service after it ended the process. A trip the
@@ -338,7 +354,7 @@ class LiveUpdatesService : Service() {
     }
 
     /** Follows [journey] ([saved] when restored), ending the trip followed so far; followed departures stay. */
-    private fun startTrip(journey: Journey, fromApp: Boolean, saved: SavedTrip? = null) {
+    private fun startTrip(journey: Journey, fromApp: Boolean, saved: SavedTrip? = null, alert: TripAlert? = null) {
         trip?.end()
         stopLocation()
         val follower = TripFollower(
@@ -352,8 +368,16 @@ class LiveUpdatesService : Service() {
         trip = follower
         tripLocates = fromApp && startLocation()
         // The first step at once: a service started for the foreground has seconds to show it.
-        if (showTrip(follower.state, null)) follower.start()
+        if (showTrip(follower.state, alert)) {
+            follower.start()
+            if (saved == null) scheduledTrips.trip(journey)?.let(scheduledTrips::cancel)
+        } else if (saved == null) {
+            scheduledTrips.trip(journey)?.let(scheduledTrips::remind)
+        }
     }
+
+    private fun isOnScreen() =
+        ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState).importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 
     private fun endTrip() {
         trip?.end() ?: return
@@ -622,6 +646,7 @@ class LiveUpdatesService : Service() {
         private const val EXTRA_DEPARTURE = "departure"
         private const val EXTRA_STOP = "stop"
         private const val EXTRA_JOURNEY = "journey"
+        private const val EXTRA_SCHEDULED = "scheduled"
         private const val EXTRA_NOTIFICATION_ID = "notification_id"
         // The planner's journey notification uses id 1.
         private const val TRIP_NOTIFICATION_ID = 2
@@ -643,11 +668,16 @@ class LiveUpdatesService : Service() {
             )
         }
 
-        /** Follows [journey] step by step in the trip notification, ending the trip followed so far. Call only from a visible screen. */
-        fun startTrip(context: Context, journey: Journey) {
+        /**
+         * Follows [journey] step by step in the trip notification, ending the trip followed so far. Call only from a visible
+         * screen, or for a [scheduled] trip from its exact alarm, which lets the service start in the background (it throws
+         * where the system refuses that).
+         */
+        fun startTrip(context: Context, journey: Journey, scheduled: Boolean = false) {
             ContextCompat.startForegroundService(
                 context,
-                Intent(context, LiveUpdatesService::class.java).setAction(ACTION_START_TRIP).putExtra(EXTRA_JOURNEY, plannerGson.toJson(journey)),
+                Intent(context, LiveUpdatesService::class.java).setAction(ACTION_START_TRIP)
+                    .putExtra(EXTRA_JOURNEY, plannerGson.toJson(journey)).putExtra(EXTRA_SCHEDULED, scheduled),
             )
         }
 

@@ -31,6 +31,7 @@ import androidx.navigation.ui.setupWithNavController
 import dagger.hilt.android.AndroidEntryPoint
 import eu.magicsk.transi.databinding.ActivityMainBinding
 import eu.magicsk.transi.repository.FollowedTrips
+import eu.magicsk.transi.repository.ScheduledTrips
 import eu.magicsk.transi.timetable.TimetableDatabase
 import eu.magicsk.transi.util.Prefs
 import eu.magicsk.transi.util.UpdateAlert
@@ -50,6 +51,9 @@ class MainActivity : AppCompatActivity() {
 
     @Inject
     lateinit var followedTrips: FollowedTrips
+
+    @Inject
+    lateinit var scheduledTrips: ScheduledTrips
 
     private val releaseInfoViewModel: ReleaseInfoViewModel by viewModels()
     private val mainViewModel: MainViewModel by viewModels()
@@ -91,6 +95,7 @@ class MainActivity : AppCompatActivity() {
         timetableDatabase.retryIfFailed()
         // A trip followed when the process ended goes on (iOS restore()); one the system restarted gets the location back.
         if (followedTrips.saved() != null) LiveUpdatesService.restoreTrip(this)
+        scheduledTrips.rearm()
     }
 
     override fun onStop() {

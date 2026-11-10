@@ -69,6 +69,8 @@ import eu.magicsk.transi.data.models.plannerGson
 import eu.magicsk.transi.data.models.shapeEndpoint
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.databinding.ActivityTripDetailBinding
+import eu.magicsk.transi.repository.FollowedTrips
+import eu.magicsk.transi.repository.ScheduledTrips
 import eu.magicsk.transi.repository.TicketCatalogueProvider
 import eu.magicsk.transi.util.DEFAULT_MAP_CENTER
 import eu.magicsk.transi.util.Prefs
@@ -92,6 +94,12 @@ import kotlin.math.roundToInt
 class TripDetailActivity : AppCompatActivity() {
     @Inject
     lateinit var ticketCatalogue: TicketCatalogueProvider
+
+    @Inject
+    lateinit var followedTrips: FollowedTrips
+
+    @Inject
+    lateinit var scheduledTrips: ScheduledTrips
 
     private val viewModel: TripDetailViewModel by viewModels()
     private lateinit var binding: ActivityTripDetailBinding
@@ -137,6 +145,8 @@ class TripDetailActivity : AppCompatActivity() {
             onToggle = viewModel::toggleExpanded,
             onStartTrip = ::startTrip,
             onEndTrip = { LiveUpdatesService.endTrip(this) },
+            onScheduleTrip = { viewModel.state.value?.journey?.let(scheduledTrips::schedule) },
+            onCancelSchedule = { viewModel.state.value?.scheduled?.let(scheduledTrips::cancel) },
             onKeepFollowing = { LiveUpdatesService.keepFollowingTrip(this) },
             onAlternative = { journey ->
                 // iOS opens the connection followed instead in place of this one.
@@ -185,6 +195,8 @@ class TripDetailActivity : AppCompatActivity() {
                 }
             }
         }
+        // Its reminder was tapped.
+        if (savedInstanceState == null && intent.action == ScheduledTrips.ACTION_START) startTrip()
     }
 
     override fun onStart() {
@@ -193,6 +205,8 @@ class TripDetailActivity : AppCompatActivity() {
         pass = Prefs.get(this).seasonPass()
         ticketCatalogue.load()
         viewModel.start()
+        // The app may come on screen here, over a MainActivity that isn't starting: a trip started by its alarm gets the location.
+        if (followedTrips.saved() != null) LiveUpdatesService.restoreTrip(this)
     }
 
     override fun onStop() {

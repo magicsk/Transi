@@ -265,17 +265,21 @@ fun dayUnlessToday(context: Context, date: Instant): String? {
     }
 }
 
+/** "17:15", or "Tomorrow 17:15" when it isn't today. */
+fun dayAndTime(context: Context, date: Instant): String {
+    val time = clock(date)
+    return dayUnlessToday(context, date)?.let { context.getString(R.string.trip_planner_day_time, it, time) } ?: time
+}
+
 /** "{day if not today} HH:mm | {minutes} min | N zone(s)". */
 private fun journeyHeader(context: Context, journey: Journey): String {
     val first = journey.parts.firstOrNull()
     val last = journey.parts.lastOrNull()
     if (first == null || last == null) return context.getString(R.string.error)
-    val time = clock(first.startDeparture)
-    val day = dayUnlessToday(context, first.startDeparture)
     val zones = journey.zones?.size ?: 0
     return context.getString(
         R.string.trip_planner_journey_header,
-        day?.let { context.getString(R.string.trip_planner_day_time, it, time) } ?: time,
+        dayAndTime(context, first.startDeparture),
         minutesBetween(first.startDeparture, last.endArrival),
         context.resources.getQuantityString(R.plurals.trip_planner_zones, zones, zones),
     )

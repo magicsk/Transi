@@ -34,6 +34,13 @@ object Prefs {
     /** JSON [eu.magicsk.transi.data.models.SavedTrip] of the trip followed in the live notification; absent without one. */
     const val FOLLOWED_TRIP = "followed_trip"
 
+    /** JSON list of [eu.magicsk.transi.data.models.ScheduledTrip], soonest first. */
+    const val SCHEDULED_TRIPS = "scheduled_trips"
+    /** Minutes before departure a newly scheduled trip reminds, 0 for none, and starts; ListPreference strings, read with [intPref]. */
+    const val TRIP_REMINDER_MINUTES = "trip_reminder_minutes"
+    const val TRIP_START_MINUTES = "trip_start_minutes"
+    const val TRIP_SCHEDULE_MINUTES_DEFAULT = 15
+
     /** Boolean, default false: use the downloaded timetable database and keep it updated. */
     const val OFFLINE_TIMETABLES = "offline_timetables"
 

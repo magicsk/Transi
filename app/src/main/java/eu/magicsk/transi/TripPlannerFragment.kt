@@ -38,6 +38,7 @@ import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.Stops
 import eu.magicsk.transi.databinding.FragmentTripPlannerBinding
 import eu.magicsk.transi.repository.FollowedTrips
+import eu.magicsk.transi.repository.ScheduledTrips
 import eu.magicsk.transi.util.isActualLocation
 import eu.magicsk.transi.view_models.MainViewModel
 import eu.magicsk.transi.view_models.TripPlannerState
@@ -56,6 +57,9 @@ import kotlinx.coroutines.launch
 class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
     @Inject
     lateinit var followedTrips: FollowedTrips
+
+    @Inject
+    lateinit var scheduledTrips: ScheduledTrips
 
     private val viewModel: TripPlannerViewModel by activityViewModels()
     private val mainViewModel: MainViewModel by activityViewModels()
@@ -103,6 +107,18 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
                     currentTrip = journey
                     showCurrentTrip(binding)
                 }
+            }
+        }
+        binding.TripPlannerScheduledTrips.setOnClickListener {
+            if (childFragmentManager.findFragmentByTag(SCHEDULED_TRIPS) == null) ScheduledTripsSheet().show(childFragmentManager, SCHEDULED_TRIPS)
+        }
+        ViewCompat.replaceAccessibilityAction(
+            binding.TripPlannerScheduledTrips, AccessibilityActionCompat.ACTION_CLICK, getString(R.string.scheduled_trips_action), null,
+        )
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                scheduledTrips.dropArrived()
+                scheduledTrips.trips.collect { showScheduledTrips(binding) }
             }
         }
 
@@ -203,9 +219,18 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         binding.TripPlannerCurrentTrip.contentDescription = getString(R.string.trip_current_spoken, start, end)
     }
 
+    private fun showScheduledTrips(binding: FragmentTripPlannerBinding) {
+        val count = scheduledTrips.trips.value.size
+        binding.TripPlannerScheduledTrips.isVisible = count > 0 && !binding.tripSearchFragmentLayout.isVisible
+        val text = getString(R.string.scheduled_trips_count, count)
+        binding.TripPlannerScheduledTripsCount.text = text
+        binding.TripPlannerScheduledTrips.contentDescription = text
+    }
+
     private fun showSearchOverlay(binding: FragmentTripPlannerBinding, shown: Boolean) {
         binding.tripSearchFragmentLayout.isVisible = shown
         showCurrentTrip(binding)
+        showScheduledTrips(binding)
         binding.TripPlannerHeader.isVisible = !shown
         binding.TripPlannerPager.isVisible = !shown
         binding.TripPlannerPageDots.isVisible = !shown && binding.TripPlannerPageDots.childCount > 1
@@ -305,6 +330,7 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         const val ORIGIN_FROM = "editTextFrom"
         const val ORIGIN_TO = "editTextTo"
         const val DATE_PICKER = "tripDatePicker"
+        const val SCHEDULED_TRIPS = "scheduledTrips"
         /** Followed by the picked day, which the time picker needs after a configuration change. */
         const val TIME_PICKER_PREFIX = "tripTimePicker:"
         val dateButtonFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM H:mm")

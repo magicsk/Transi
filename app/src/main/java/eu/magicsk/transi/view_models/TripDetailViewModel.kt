@@ -25,6 +25,7 @@ import eu.magicsk.transi.repository.DataRepository
 import eu.magicsk.transi.repository.FollowedTrips
 import eu.magicsk.transi.repository.IdsbkSession
 import eu.magicsk.transi.repository.LiveBoard
+import eu.magicsk.transi.repository.ScheduledTrips
 import eu.magicsk.transi.util.readCachedStops
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,7 +40,7 @@ import javax.inject.Inject
 /**
  * The trip detail's journey (from the activity's [EXTRA_JOURNEY]), completed while the screen is started: the stops of
  * R-API legs, the legs' live delays from their boarding stops' boards, and the rides' road shapes; and the trip followed
- * in the live notification while it is this journey.
+ * in the live notification or scheduled while it is this journey.
  */
 @HiltViewModel
 class TripDetailViewModel @Inject constructor(
@@ -48,6 +49,7 @@ class TripDetailViewModel @Inject constructor(
     private val repository: DataRepository,
     private val idsbk: IdsbkSession,
     followedTrips: FollowedTrips,
+    scheduledTrips: ScheduledTrips,
 ) : ViewModel() {
     private val mutableState = MutableLiveData(
         savedState.get<String>(EXTRA_JOURNEY)?.let { json ->
@@ -76,6 +78,9 @@ class TripDetailViewModel @Inject constructor(
             followedTrips.trip.collect { trip ->
                 update { copy(followed = trip?.takeIf { it.journey.sameRidesKey == journey.sameRidesKey }) }
             }
+        }
+        viewModelScope.launch {
+            scheduledTrips.trips.collect { update { copy(scheduled = scheduledTrips.trip(journey)) } }
         }
     }
 

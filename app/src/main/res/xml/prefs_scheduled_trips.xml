@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keys and defaults match eu.magicsk.transi.util.Prefs. -->
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory
+        app:iconSpaceReserved="false"
+        app:title="@string/scheduled_trips">
+
+        <ListPreference
+            android:defaultValue="15"
+            app:dialogTitle="@string/scheduled_trips_reminder"
+            app:entries="@array/scheduled_trips_reminder_entries"
+            app:entryValues="@array/scheduled_trips_reminder_values"
+            app:iconSpaceReserved="false"
+            app:key="trip_reminder_minutes"
+            app:title="@string/scheduled_trips_reminder"
+            app:useSimpleSummaryProvider="true" />
+
+        <ListPreference
+            android:defaultValue="15"
+            app:dialogTitle="@string/trip_start"
+            app:entries="@array/scheduled_trips_start_entries"
+            app:entryValues="@array/scheduled_trips_start_values"
+            app:iconSpaceReserved="false"
+            app:key="trip_start_minutes"
+            app:title="@string/trip_start"
+            app:useSimpleSummaryProvider="true" />
+
+        <Preference
+            app:iconSpaceReserved="false"
+            app:selectable="false"
+            app:summary="@string/scheduled_trips_settings_note" />
+    </PreferenceCategory>
+</PreferenceScreen>

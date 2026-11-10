@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The journey's summary card: the followed trip's step, duration and times, the leg bar and chips; the other connections
-     after a missed ride; then the Start/End trip button and the ticket or the arrival note. -->
+     after a missed ride; then the trip button and the ticket or the arrival note. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -207,7 +207,8 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="12dp" />
 
-        <!-- Start trip, filled as the journey's main action; End trip outlined, so a running trip looks different. -->
+        <!-- One shows at a time: start or schedule, filled as the journey's main action; end or cancel the schedule outlined,
+             so a running or scheduled trip looks different. -->
         <LinearLayout
             android:id="@+id/tripSummaryTrip"
             android:layout_width="match_parent"

@@ -62,6 +62,13 @@ val Part.minutes get() = minutesBetween(startDeparture, endArrival)
 fun Part.isLive(now: Instant, delaySeconds: Int?): Boolean =
     endArrival.plusSeconds(max(delaySeconds ?: 0, 0).toLong()) > now && startDeparture < now.plusSeconds(3600)
 
+/**
+ * iOS `canStart`: from half an hour before its first step, a walk included; earlier it can only be scheduled. No arrival
+ * check: a late vehicle runs past the timetable, so [hasArrived] with the delays decides when it's over.
+ */
+fun Journey.canStart(now: Instant): Boolean =
+    parts.isNotEmpty() && parts.first().startDeparture <= now.plusSeconds(30 * 60L)
+
 /** The leg's stops, or its boarding and alighting stops while the rest are unknown. */
 val Part.legStops: List<PartStop>
     get() = stops?.takeIf { it.size > 1 } ?: listOf(
@@ -327,6 +334,8 @@ data class TripDetailState(
     val expanded: Set<Int> = emptySet(),
     /** The trip followed in the live notification while it is this journey. */
     val followed: FollowedTrip? = null,
+    /** The scheduled trip of this journey. */
+    val scheduled: ScheduledTrip? = null,
     /** The rides' road shapes loaded so far, by [Part.shapeEndpoint]. */
     val shapes: Map<String, TimetableShape> = emptyMap(),
 ) {
