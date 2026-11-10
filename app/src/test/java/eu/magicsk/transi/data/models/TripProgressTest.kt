@@ -53,6 +53,9 @@ class TripProgressTest {
     private val hronska = gps(leg72[0])
     private val rajska = gps(leg72[17])
     private val kollarovo = requireNotNull(walkChange.parts[2].startStopGps)
+    private val leg31 = walkChange.parts[2].legStops
+    /** The 31 arriving at Zochova at 08:45 instead of 08:33. */
+    private val longLeg = walkChange.withParts { index, part -> if (index == 2) part.copy(endArrival = local("08:45")) else part }
 
     private fun Journey.withParts(change: (Int, Part) -> Part) = copy(parts = parts.mapIndexed(change))
 
@@ -239,6 +242,42 @@ class TripProgressTest {
         }
         return Followed(steps, alerts, data, askedAt)
     }
+
+    private class Refresh(val at: Instant, val update: TripUpdate, val live: TripLiveData)
+
+    private class Refreshes(val steps: List<Refresh>, val ended: Refresh?)
+
+    /**
+     * One follower refresh after another, every 15 s from [from] through [to], the traveller at [place] (null without a
+     * location) and [answers] given at their times, until the arrived trip ends. [Refreshes.ended] is the refresh that
+     * ended it, whose step the notification ends with.
+     */
+    private fun refreshes(
+        journey: Journey, live: TripLiveData, from: String, to: String, awaitsLiveData: Boolean = false,
+        answers: Map<Instant, (TripLiveData) -> Unit> = emptyMap(), place: (Instant) -> TripFix?,
+    ): Refreshes {
+        val data = live.copy()
+        val steps = mutableListOf<Refresh>()
+        var now = local(from)
+        while (now <= local(to)) {
+            answers[now]?.invoke(data)
+            val fix = place(now)
+            val missed = data.locate(fix, journey, now)
+            val update = journey.update(now, journey.delays(data.delays), data.positions, fix = fix, missed = missed, vehicleStops = data.lastStops)
+            val step = Refresh(now, update, data.copy())
+            steps += step
+            if (update.progress.phase == TripPhase.Arrived && data.canEnd(journey, now, awaitsLiveData)) return Refreshes(steps, step)
+            now = now.plusSeconds(15)
+        }
+        return Refreshes(steps, null)
+    }
+
+    private fun Refreshes.states(from: String, to: String) =
+        steps.filter { it.at >= local(from) && it.at <= local(to) }.map { it.update.state.step }
+
+    private fun Refreshes.describe() = steps.joinToString { "${it.at}: ${it.update.state.step} ${it.live.suspected}/${it.live.missed}" }
+
+    private val Refresh?.summary get() = this?.let { "${it.at} ${it.update.state.step} ${it.update.state.titleText}" }
 
     private fun vehicleStop(time: String, live: Map<Int, Int>) = requireNotNull(walkChange.progress(local(time), walkChange.delays(live)).fraction) * 17
 
@@ -526,9 +565,10 @@ class TripProgressTest {
         val restoredDelays = savedTripGson.fromJson(savedTripGson.toJson(TripLiveData(delays = mapOf(2 to 120))), TripLiveData::class.java).delays
         assertEquals(TripPhase.Arrived, at("08:34").progress.phase)
         assertEquals("The saved live delay keeps a late 31 riding", TripPhase.Ride(2), at("08:34", live = restoredDelays).progress.phase)
-        assertFalse("Arrival on saved delays ends only with live data", tripCanEnd(local("08:34"), local("08:33"), awaitsLiveData = true))
-        assertTrue("or 10 minutes later", tripCanEnd(local("08:43"), local("08:33"), awaitsLiveData = true))
-        assertTrue(tripCanEnd(local("08:34"), local("08:33"), awaitsLiveData = false))
+        val live31 = TripLiveData(delays = mapOf(2 to 0))
+        assertFalse("Arrival on saved delays ends only with live data", live31.canEnd(walkChange, local("08:34"), awaitsLiveData = true))
+        assertTrue("or 10 minutes later", live31.canEnd(walkChange, local("08:43"), awaitsLiveData = true))
+        assertTrue(live31.canEnd(walkChange, local("08:34"), awaitsLiveData = false))
         // Saved on time, the 72 to Autobusová stanica runs 10 minutes late. At 08:25 the saved delay has it arrived, so
         // the service asks the alighting stop's board, which first answers empty, then lists the 72 having left Novohradská.
         val lateRide = sameStopChanges.copy(parts = listOf(sameStopChanges.parts[0]))
@@ -757,7 +797,8 @@ class TripProgressTest {
         assertFalse("Arrived, but a restored trip waits 10 minutes for live data", SavedTrip(walkChange, TripLiveData(), emptySet()).isOver(local("08:40")))
         assertTrue(SavedTrip(walkChange, TripLiveData(), emptySet()).isOver(local("08:43")))
         assertFalse("A saved delay keeps the 31 riding", SavedTrip(walkChange, TripLiveData(delays = mapOf(2 to 600)), emptySet()).isOver(local("08:43")))
-        assertTrue("A missed trip ends when it would have arrived", SavedTrip(walkChange, TripLiveData(missed = 0), emptySet()).isOver(local("08:34")))
+        val missedTrip = SavedTrip(walkChange, TripLiveData(missed = 0), emptySet())
+        assertEquals("A missed trip ends 10 minutes after it would have arrived", false to true, missedTrip.isOver(local("08:42:45")) to missedTrip.isOver(local("08:43")))
     }
 
     @Test
@@ -958,7 +999,6 @@ class TripProgressTest {
     // vehicle that may only be late, unless the location shows them on it or at its stop.
     @Test
     fun aTightChangeWithoutLiveDataIsAskedAbout5MinutesAfterItsVehicleWasDue() {
-        val longLeg = walkChange.withParts { index, part -> if (index == 2) part.copy(endArrival = local("08:45")) else part }
         val tight = TripLiveData(delays = mapOf(0 to 0))
         assertEquals("A tight change", TransferBuffer(0), longLeg.transferBuffers(tight.delays)[2])
         val waitingLate = tight.copy()
@@ -975,6 +1015,10 @@ class TripProgressTest {
             listOf(tightState.state.step, tightState.state.titleText, tightState.state.detailText, tightState.alert),
         )
         assertNull("The location showed them on the 31", TripLiveData(delays = mapOf(0 to 0), boarded = setOf(2)).locate(null, longLeg, local("08:33")))
+        assertNull(
+            "Or moving along its line once it left, though no fix shows it now",
+            TripLiveData(delays = mapOf(0 to 0), movedAt = mapOf(2 to local("08:31:30"))).locate(null, longLeg, local("08:36")),
+        )
         assertNull("A live 31 with time to spare is not asked about", TripLiveData(delays = mapOf(0 to 0, 2 to 0)).locate(null, longLeg, local("08:34")))
         val lateUnseen = TripLiveData(delays = mapOf(0 to 120))
         assertEquals(TripMissed.Kind.UNREACHABLE, lateUnseen.locate(null, longLeg, local("08:28"))?.kind)
@@ -993,7 +1037,6 @@ class TripProgressTest {
     fun aChangeShortOnlyByThePlannedWalkIsAskedAboutAndMovingWithTheNextVehicleAnswersIt() {
         val shortWalk = TripLiveData(delays = mapOf(0 to 60, 2 to 0))
         assertEquals("Short by the walk", TransferBuffer(-1), walkChange.transferBuffers(shortWalk.delays)[2])
-        val leg31 = walkChange.parts[2].legStops
         fun ride31(walkingAt: StopGps): Pair<List<Int?>, TripLiveData> {
             val live = shortWalk.copy()
             val asked = mutableListOf<Int?>()
@@ -1028,7 +1071,6 @@ class TripProgressTest {
     // the 72 reached Rajská a minute ago on paper the question goes, and the change and the 31 alert as usual.
     @Test
     fun anUnansweredQuestionEndsWithItsRideAndReachingTheNextRidesStopAnswersIt() {
-        val leg31 = walkChange.parts[2].legStops
         val detour = follow(from = "08:15", to = "08:33", live = TripLiveData(delays = mapOf(0 to 0))) { now ->
             when {
                 now < local("08:17") -> onTimetable(now, 0)
@@ -1087,7 +1129,7 @@ class TripProgressTest {
     @Test
     fun theAnswersKeepFollowingOrTakeTheRideAsMissed() {
         val onIt = stayed.live.copy()
-        assertTrue("I'm on it", onIt.keepFollowing())
+        assertEquals("I'm on it", 0, onIt.keepFollowing())
         assertEquals(
             listOf<Any?>(setOf(0), null, null, false, emptyMap<Int, Instant>()),
             listOf(onIt.kept, onIt.suspected, onIt.missed, onIt.missedChange, onIt.offRide),
@@ -1096,13 +1138,18 @@ class TripProgressTest {
         assertNull("The ride kept is no longer asked about", goesOn.askedAt)
         assertEquals(TripStep.RIDE, goesOn.steps.last().state.step)
         val other = stayed.live.copy()
-        assertTrue("Other connections", other.confirmMissed())
+        val index = other.confirmMissed()
+        assertEquals("Other connections", 0, index)
         assertEquals(0 to null, other.missed to other.suspected)
+        // The follower marks its alert as given, as the trip shows the other connections at once; it fires otherwise.
+        val answered = setOf("lost-$index")
+        assertNull("No alert after the answer", tick(walkChange, other.copy(), fix(hronska), local("08:04"), answered, found).alert)
+        assertEquals("An alert without it", "lost-0", tick(walkChange, other.copy(), fix(hronska), local("08:04"), found = found).alert?.key)
         assertEquals(TripStep.MISSED to "Missed 72", tick(walkChange, other, fix(hronska), local("08:04")).state.let { it.step to it.titleText })
-        assertFalse("Nothing asked, nothing to answer", TripLiveData().confirmMissed() || TripLiveData().keepFollowing())
+        assertEquals("Nothing asked, nothing to answer", null to null, TripLiveData().confirmMissed() to TripLiveData().keepFollowing())
         val gone = TripLiveData(delays = mapOf(0 to 660, 2 to 0))
         gone.locate(null, walkChange, local("08:31"))
-        assertTrue("Keeping the 31 missed by live delays", gone.keepFollowing())
+        assertEquals("Keeping the 31 missed by live delays", 2, gone.keepFollowing())
         assertEquals(setOf(2) to false, gone.kept to gone.missedChange)
         assertNull("It is not missed again", gone.locate(null, walkChange, local("08:32")))
     }
@@ -1152,5 +1199,192 @@ class TripProgressTest {
         // And it follows on.
         val following = restored.live.copy(missed = null)
         assertEquals(TripMissed.Kind.UNREACHABLE, following.locate(fix(onLine(5, 0.5)), walkChange, local("08:05"))?.kind)
+    }
+
+    private val onTime72 = TripLiveData(delays = mapOf(0 to 0))
+
+    // The last ride's question (report 2, review 2): stuck at Rajská, asked at 08:36 whether they caught the 31 to 08:45,
+    // which has no live data. Nothing after the 31 would ask, so the question outlasts its ride on paper and the trip: the
+    // answers work until 10 minutes after the arrival, when an unanswered question takes the 31 as missed and the trip
+    // ends offering the other connections, never on the question nor claiming they arrived.
+    @Test
+    fun theLastRidesQuestionOutlastsItUntilAnsweredSettledByTheLocationOr10MinutesAfterTheArrival() {
+        val stuck = refreshes(longLeg, onTime72, "08:35:45", "09:00") { fix(rajska) }
+        val stuckAsked = stuck.steps.first { it.live.suspected == 2 }
+        assertEquals(local("08:36") to "Did you catch the 31?", stuckAsked.at to stuckAsked.update.state.titleText)
+        assertTrue(
+            "The question stays past the 31's arrival: ${stuck.describe()}",
+            stuck.states("08:36", "08:54:45").all { it == TripStep.QUESTION } &&
+                stuck.steps.any { it.at == local("08:50") && it.update.progress.phase == TripPhase.Arrived },
+        )
+        assertEquals(
+            "Unanswered 10 minutes after the arrival: ends on the missed step",
+            listOf<Any?>(local("08:55"), TripStep.MISSED, "Missed 31", 2),
+            listOf(stuck.ended?.at, stuck.ended?.update?.state?.step, stuck.ended?.update?.state?.titleText, stuck.steps.last().live.missed),
+        )
+        val onItLate = refreshes(longLeg, onTime72, "08:35:45", "09:00", answers = mapOf(local("08:50") to { it.keepFollowing() })) { fix(rajska) }
+        assertEquals(
+            "\"I'm on it\" after the arrival ends the trip as arrived",
+            listOf<Any?>(local("08:50"), "Arrived", setOf(2)),
+            listOf(onItLate.ended?.at, onItLate.ended?.update?.state?.titleText, onItLate.steps.last().live.kept),
+        )
+        listOf("08:50", "08:54:45").forEach { answer ->
+            val otherLate = refreshes(longLeg, onTime72, "08:35:45", "09:00", answers = mapOf(local(answer) to { it.confirmMissed() })) { fix(rajska) }
+            assertEquals("\"Other connections\" at $answer ends at 08:55", local("08:55") to TripStep.MISSED, otherLate.ended?.at to otherLate.ended?.update?.state?.step)
+            assertTrue("And shows them until then: ${otherLate.describe()}", otherLate.states(answer, "08:55").all { it == TripStep.MISSED })
+        }
+        // The location settles it after the arrival: at Zochova, or moving along the 31's line with a late 31.
+        val atZochova = refreshes(longLeg, onTime72, "08:35:45", "09:00") { now -> fix(if (now < local("08:47")) rajska else gps(leg31[1])) }
+        val moving31 = refreshes(longLeg, onTime72, "08:35:45", "09:00") { now ->
+            if (now < local("08:47")) fix(rajska) else fix(onLine(0, 0.9, leg = leg31)).copy(speed = 8.0, time = now)
+        }
+        assertEquals("At the alighting stop: arrived", local("08:47") to "Arrived", atZochova.ended?.at to atZochova.ended?.update?.state?.titleText)
+        assertEquals("Riding a late 31: arrived", local("08:47") to "Arrived", moving31.ended?.at to moving31.ended?.update?.state?.titleText)
+        // The location's own question about the last ride outlasts it too: riding a live 31, then 1 km off its line.
+        val live31 = mapOf(0 to 0, 2 to 0)
+        val rodeOff = refreshes(longLeg, TripLiveData(delays = live31), "08:32", "09:00") { now ->
+            val stop = longLeg.progress(now, live31).fraction ?: 1.0
+            fix(if (now < local("08:40")) onLine(0, stop, leg = leg31) else onLine(0, 0.5, left = 1_000.0, leg = leg31))
+        }
+        val rodeOffAsked = rodeOff.steps.first { it.live.suspected == 2 }
+        assertTrue("Asked at ${rodeOffAsked.at}", rodeOffAsked.at <= local("08:41"))
+        assertEquals("Still on the 31?", rodeOffAsked.update.state.titleText)
+        assertTrue("Asked until the lapse: ${rodeOff.describe()}", rodeOff.states("08:41", "08:54:45").all { it == TripStep.QUESTION })
+        assertEquals("Off the route", local("08:55") to "Off the route", rodeOff.ended?.at to rodeOff.ended?.update?.state?.titleText)
+        // Saved and restored while it asks: still asking, and the same lapse.
+        val askedSaved = savedTripGson.fromJson(savedTripGson.toJson(stuck.steps[20].live), TripLiveData::class.java)
+        val restoredAsking = refreshes(longLeg, askedSaved, "08:50", "09:00", awaitsLiveData = true) { fix(rajska) }
+        assertEquals(
+            "Restored while asking: ${restoredAsking.ended.summary}",
+            listOf<Any?>(2, TripStep.QUESTION, local("08:55"), TripStep.MISSED),
+            listOf(askedSaved.suspected, restoredAsking.steps.first().update.state.step, restoredAsking.ended?.at, restoredAsking.ended?.update?.state?.step),
+        )
+        assertFalse("Not over while it asks", SavedTrip(longLeg, askedSaved, emptySet()).isOver(local("08:54:45")))
+        assertTrue("Over once the question lapsed", SavedTrip(longLeg, askedSaved, emptySet()).isOver(local("08:55")))
+    }
+
+    // A tight change onto a short last ride without live data (review 2): the 31 to 08:33 is due 5 minutes before the
+    // change question may ask, so the trip holds on after its arrival to ask, rather than end as arrived.
+    @Test
+    fun aShortRideWithoutLiveDataIsStillAskedAboutAfterItsRideIfItIsTheLastOne() {
+        listOf<Pair<String, (Instant) -> TripFix?>>("At Rajská" to { _ -> fix(rajska) }, "No location" to { _ -> null }).forEach { (name, place) ->
+            val stranded = refreshes(walkChange, onTime72, "08:30", "09:00", place = place)
+            assertTrue("$name: arrived until 08:36: ${stranded.describe()}", stranded.states("08:33", "08:35:45").all { it == TripStep.ARRIVED })
+            assertEquals("$name: asked at 08:36", local("08:36"), stranded.steps.firstOrNull { it.live.suspected == 2 }?.at)
+            assertTrue("$name: asked until 08:43", stranded.states("08:36", "08:42:45").all { it == TripStep.QUESTION })
+            assertEquals("Did you catch the 31?", stranded.steps.first { it.at == local("08:36") }.update.state.titleText)
+            assertEquals("$name: missed at 08:43", local("08:43") to TripStep.MISSED, stranded.ended?.at to stranded.ended?.update?.state?.step)
+        }
+        // Riding it, the location shows them on it and the trip ends on arrival.
+        val rode31 = refreshes(walkChange, onTime72, "08:30", "09:00") { now ->
+            fix(if (now < local("08:31")) kollarovo else onLine(0, minOf(seconds(local("08:31"), now) / 120, 1.0), leg = leg31))
+        }
+        assertEquals(
+            "On the 31: arrived at 08:33",
+            listOf<Any?>(local("08:33"), "Arrived", setOf(2)),
+            listOf(rode31.ended?.at, rode31.ended?.update?.state?.titleText, rode31.steps.last().live.boarded),
+        )
+        // Nothing to check it by but its time: a short last ride without live data holds the trip until its checks could ask.
+        val looseChange = walkChange.withParts { index, part ->
+            if (index == 2) part.copy(startDeparture = local("08:35"), endArrival = local("08:37")) else part
+        }
+        val unchecked = refreshes(looseChange, onTime72, "08:30", "09:00") { null }
+        assertEquals("Not tight, no location: ends 5:45 after it was due", local("08:40:45") to "Arrived", unchecked.ended?.at to unchecked.ended?.update?.state?.titleText)
+        assertTrue(unchecked.steps.all { it.live.suspected == null })
+        // Before the last ride, the next ride's location check is the backstop. The 72 3 minutes late leaves no time for
+        // the 42 without live data, whose ride ends on paper as its question could ask; the 80 then asks, also when it is
+        // short.
+        val station72 = requireNotNull(sameStopChanges.parts[1].startStopGps)
+        val long80 = sameStopChanges.withParts { index, part -> if (index == 2) part.copy(endArrival = local("08:45")) else part }
+        assertEquals(TransferBuffer(0), sameStopChanges.transferBuffers(mapOf(0 to 180))[1])
+        listOf(sameStopChanges to "08:43", long80 to "08:55").forEach { (journey, endsAt) ->
+            val left = refreshes(journey, TripLiveData(delays = mapOf(0 to 180)), "08:20", "09:10") { fix(station72) }
+            val asked80 = left.steps.firstOrNull { it.live.suspected == 2 }
+            assertTrue("Never asked about the 42: ${left.describe()}", left.steps.all { it.live.suspected != 1 })
+            assertTrue("Asked about the 80 at ${asked80?.at}", asked80 != null && asked80.at >= local("08:36:45") && asked80.at <= local("08:37"))
+            assertEquals("Did you catch the 80?", asked80?.update?.state?.titleText)
+            assertEquals("Stuck at Autobusová stanica: ${left.ended.summary}", local(endsAt) to TripStep.MISSED, left.ended?.at to left.ended?.update?.state?.step)
+        }
+    }
+
+    // A certain miss is not when the location has them on the next vehicle (review 2): the 72 11 minutes late on the
+    // boards reaches Rajská at 08:32, after the 31 leaves at 08:31.
+    @Test
+    fun liveDelaysMissAChangeOnlyWhileTheLocationDoesNotHaveTheTravellerOnTheNextVehicle() {
+        val lateOnBoards = TripLiveData(delays = mapOf(0 to 660, 2 to 0))
+        val waitedAt31 = refreshes(walkChange, lateOnBoards, "08:30:30", "08:31:15") { fix(kollarovo) }
+        assertTrue("At Kollárovo nám. as the 31 leaves: no miss: ${waitedAt31.describe()}", waitedAt31.steps.all { it.live.missed == null && it.live.suspected == null })
+        val ridden31 = fix(onLine(0, 0.3, leg = leg31)).copy(speed = 8.0, time = local("08:31:15"))
+        val rodeAway = refreshes(walkChange, lateOnBoards, "08:31:15", "08:33") { ridden31 }
+        assertTrue(
+            "Moving with the 31 at 08:31:15, then a fix that ages: never missed nor asked about: ${rodeAway.describe()}",
+            rodeAway.steps.all { it.live.missed == null && it.live.suspected == null },
+        )
+        assertEquals(local("08:31:15"), rodeAway.steps.last().live.movedAt[2])
+        val gotOffEarly = refreshes(walkChange, lateOnBoards, "08:30:30", "08:32") { fix(rajska) }
+        val askedOff = gotOffEarly.steps.firstOrNull { it.live.suspected == 2 }
+        assertEquals(17, gotOffEarly.steps.first().live.located[0])
+        assertTrue("Off the 72 at Rajská before the 31 left: not missed: ${gotOffEarly.describe()}", gotOffEarly.steps.all { it.live.missed == null })
+        assertEquals(
+            "But asked",
+            listOf<Any?>(local("08:32"), true, "Did you catch the 31?"),
+            listOf(askedOff?.at, askedOff?.live?.suspectedByChange, askedOff?.update?.state?.titleText),
+        )
+        val unseen = lateOnBoards.copy()
+        unseen.locate(fix(moved(kollarovo, north = 400.0)), walkChange, local("08:31"))
+        assertEquals("Away from the 31's stop and not on it: missed as before", 2, unseen.missed)
+    }
+
+    // Other connections stay found while the change's delays flip it between possible and not, and an earlier arrival
+    // shows what was found by the new time while it searches again, at most every 2 minutes (review 2).
+    @Test
+    fun whatWasFoundStaysAcrossFlipsAndEarlierArrivalsSearchedAgainAtMostEvery2Minutes() {
+        val searches = TripAlternativeSearch()
+        val at23 = TripMissed(2, false, TripMissed.Kind.UNREACHABLE, arriving = 0, at = local("08:23"))
+        val firstLook = searches.offer(at23, walkChange, local("08:15"))
+        assertTrue("Searches at once", firstLook.search && firstLook.missed.alternatives == null)
+        searches.start(at23, local("08:15"))
+        assertFalse("One search at a time", searches.offer(at23, walkChange, local("08:15:15")).search)
+        assertTrue("Its answer is taken", searches.receive(found, at23))
+        val from23Found = walkChange.alternatives(found, 2, local("08:23"))
+        val shownAgain = searches.offer(at23, walkChange, local("08:16"))
+        assertTrue(
+            "Possible again for a while, then not: what was found shows at once, no new search",
+            !shownAgain.search && shownAgain.missed.alternatives == from23Found && !from23Found.isEmpty,
+        )
+        val at22 = at23.copy(at = local("08:22"))
+        val earlierLook = searches.offer(at22, walkChange, local("08:16:15"))
+        val dueLook = searches.offer(at22, walkChange, local("08:17"))
+        val from22Found = walkChange.alternatives(found, 2, local("08:22"))
+        assertTrue(
+            "An earlier arrival keeps showing what was found, and searches again 2 minutes after the last search",
+            !earlierLook.search && earlierLook.missed.alternatives == from22Found &&
+                dueLook.search && dueLook.missed.alternatives == earlierLook.missed.alternatives,
+        )
+        searches.start(at22, local("08:17"))
+        assertFalse("A replaced search's answer is dropped", searches.receive(emptyList(), at23))
+        assertTrue(searches.receive(emptyList(), at22))
+        assertEquals("Finding nothing keeps what was found", from22Found, searches.offer(at22, walkChange, local("08:17:15")).missed.alternatives)
+        val elsewhere = searches.offer(TripMissed(2, false, TripMissed.Kind.SUSPECTED), walkChange, local("08:17:30"))
+        assertTrue("From elsewhere: a new search, nothing found yet", elsewhere.search && elsewhere.missed.alternatives == null)
+    }
+
+    // The notification's lines: the soonest other connection once, when the alert's body does not already name it.
+    @Test
+    fun theNotificationNamesTheSoonestOtherConnectionOnce() {
+        val offer = requireNotNull(TripLiveData(delays = mapOf(0 to 120, 2 to 0)).locate(null, walkChange, local("08:15")))
+        val named = at("08:15", live = mapOf(0 to 120, 2 to 0), missed = offer.copy(alternatives = walkChange.alternatives(found, 2, local("08:23"))))
+        val take83 = "Take 83 at 08:25 from Hronská A"
+        assertEquals("missed-2", named.alert?.key)
+        assertEquals(
+            "The alert's body names it: once",
+            listOf(take83, "08:23 · +2", "Change likely missed"),
+            named.state.notificationLines(named.alert, "08:23 · +2", ::shown),
+        )
+        assertEquals(
+            "Updated without the alert: below the detail",
+            listOf("Rajská, platform A", "08:23 · +2", "Change likely missed", take83),
+            named.state.notificationLines(null, "08:23 · +2", ::shown),
+        )
     }
 }
