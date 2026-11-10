@@ -163,13 +163,14 @@ class MHDTableAdapter(
                 holder.nowIndicator = indicator
                 val drawable = ResourcesCompat.getDrawable(context.resources, indicator, context.theme)
                 time.text = ""
-                time.background = drawable
+                // A compound drawable keeps its intrinsic size; as a background it stretched to the text line height.
+                time.setCompoundDrawablesRelativeWithIntrinsicBounds(drawable, null, null, null)
                 if (ValueAnimator.areAnimatorsEnabled()) (drawable as? Animatable)?.start()
             }
             time.contentDescription = text
         } else {
             holder.nowIndicator = 0
-            time.background = null
+            time.setCompoundDrawablesRelative(null, null, null, null)
             time.text = text
             time.contentDescription = null
         }
