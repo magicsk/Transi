@@ -8,14 +8,20 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import dagger.hilt.android.AndroidEntryPoint
 import eu.magicsk.transi.databinding.ActivitySettingsBinding
+import eu.magicsk.transi.repository.FollowedTrips
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class SettingsActivity : AppCompatActivity() {
+    @Inject
+    lateinit var followedTrips: FollowedTrips
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        TripQuestion.attach(this, followedTrips)
         // The toolbar shows the activity title, which sub-screens such as PassZonesFragment set; a title in the
         // layout would override it.
         setSupportActionBar(binding.toolbar)

@@ -17,7 +17,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.app.NotificationManagerCompat
@@ -51,7 +50,6 @@ import com.google.android.gms.maps.model.PolylineOptions
 import com.google.android.gms.maps.model.RoundCap
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.maps.android.SphericalUtil
 import dagger.hilt.android.AndroidEntryPoint
 import eu.magicsk.transi.adapters.TripDetailAdapter
@@ -64,12 +62,10 @@ import eu.magicsk.transi.data.models.TicketCatalogue
 import eu.magicsk.transi.data.models.TicketCoverage
 import eu.magicsk.transi.data.models.TimetableShape
 import eu.magicsk.transi.data.models.TripDetailState
-import eu.magicsk.transi.data.models.TripStep
 import eu.magicsk.transi.data.models.focusPoints
 import eu.magicsk.transi.data.models.partPoints
 import eu.magicsk.transi.data.models.path
 import eu.magicsk.transi.data.models.plannerGson
-import eu.magicsk.transi.data.models.resolve
 import eu.magicsk.transi.data.models.shapeEndpoint
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.databinding.ActivityTripDetailBinding
@@ -124,10 +120,6 @@ class TripDetailActivity : AppCompatActivity() {
     private var catalogue: TicketCatalogue? = null
     private var pass: SeasonPass? = null
     private var bars = Insets.NONE
-    /** The trip's question while it shows over the sheet. */
-    private var question: AlertDialog? = null
-    /** The ride asked about whose dialog was answered or put away; asked again once the screen starts again. */
-    private var putAway: Int? = null
 
     private class StopDot(val marker: Marker, @ColorInt val color: Int)
 
@@ -141,6 +133,7 @@ class TripDetailActivity : AppCompatActivity() {
         }
         binding = ActivityTripDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        TripQuestion.attach(this, followedTrips)
         val parts = state.journey.parts
         binding.tripDetailToolbar.title = TextUtils.expandTemplate(
             getText(R.string.trip_detail_route), parts.first().startStopName.orEmpty(), parts.last().endStopName.orEmpty(),
@@ -216,57 +209,11 @@ class TripDetailActivity : AppCompatActivity() {
         viewModel.start()
         // The app may come on screen here, over a MainActivity that isn't starting: a trip started by its alarm gets the location.
         if (followedTrips.saved() != null) LiveUpdatesService.restoreTrip(this)
-        putAway = null
-        viewModel.state.value?.let(::ask)
     }
 
     override fun onStop() {
         viewModel.stop()
-        dismissQuestion()
         super.onStop()
-    }
-
-    /**
-     * Asks the trip's question over the sheet while this journey is followed, with the notification's two answers, and takes
-     * the dialog down once the question is answered or settled by itself.
-     */
-    private fun ask(state: TripDetailState) {
-        val asked = state.followed?.takeIf { it.state.step == TripStep.QUESTION }
-        val part = asked?.missed?.part
-        if (asked == null || part == null) {
-            dismissQuestion()
-            putAway = null
-            return
-        }
-        val title = asked.state.title.resolve(this)
-        val message = asked.state.detail.resolve(this)
-        question?.let {
-            it.setTitle(title)
-            it.setMessage(message)
-            return
-        }
-        if (part == putAway) return
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton(R.string.trip_question_on_it) { _, _ -> LiveUpdatesService.keepFollowingTrip(this) }
-            .setNegativeButton(R.string.trip_question_other_connections) { _, _ -> LiveUpdatesService.confirmMissedTrip(this) }
-            .create()
-        // Answered or put away, it stays away until the screen starts again; the sheet keeps both answers. The listener runs
-        // after dismiss() returns, so one taken down here has already let go of it.
-        dialog.setOnDismissListener {
-            if (question !== dialog) return@setOnDismissListener
-            question = null
-            putAway = part
-        }
-        dialog.show()
-        question = dialog
-    }
-
-    private fun dismissQuestion() {
-        val dialog = question ?: return
-        question = null
-        dialog.dismiss()
     }
 
     /**
@@ -285,7 +232,6 @@ class TripDetailActivity : AppCompatActivity() {
     private fun render(state: TripDetailState) {
         val notificationsOn = NotificationManagerCompat.from(this).areNotificationsEnabled()
         adapter.submitList(tripDetailRows(state, TicketCoverage.of(state.journey, pass, catalogue), notificationsOn))
-        ask(state)
         val sameJourney = state.journey == drawnJourney
         if (sameJourney && state.shapes == drawnShapes) return
         drawnJourney = state.journey

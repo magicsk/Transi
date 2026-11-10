@@ -111,6 +111,8 @@ class LiveUpdatesService : Service() {
     /** The trip receives the location, which also makes the service a `location` one. */
     private var tripLocates = false
     private var location: Location? = null
+    /** When [location] was measured, on the wall clock, worked out once so every refresh's fix carries the same time. */
+    private var locationTime = Instant.EPOCH
     /** The notification that keeps the service in the foreground and the service types it went there with; 0 before. */
     private var foregroundId = 0
     private var foregroundType = 0
@@ -121,7 +123,7 @@ class LiveUpdatesService : Service() {
     private val stops by lazy { scope.async(Dispatchers.IO) { readCachedStops(this@LiveUpdatesService).orEmpty().toList() } }
     // Each fix moves the trip on, also while the device sleeps between its own refreshes.
     private val locationListener = LocationListenerCompat {
-        location = it
+        receive(it)
         trip?.refresh()
     }
 
@@ -410,13 +412,18 @@ class LiveUpdatesService : Service() {
     private fun tripFix(): TripFix? {
         val fix = location ?: return null
         if (!fix.hasAccuracy() || fix.accuracy > 100f) return null
-        val age = SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos
-        if (age >= Duration.ofMinutes(30).toNanos()) return null
+        if (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos >= Duration.ofMinutes(30).toNanos()) return null
         return TripFix(
             StopGps(lon = fix.longitude, lat = fix.latitude), fix.accuracy.toDouble(),
             speed = fix.speed.toDouble().takeIf { fix.hasSpeed() }, course = fix.bearing.toDouble().takeIf { fix.hasBearing() },
-            time = Instant.now().minusNanos(age),
+            time = locationTime,
         )
+    }
+
+    /** Keeps [fix] with when it was measured, from its age on the monotonic clock. */
+    private fun receive(fix: Location?) {
+        location = fix
+        locationTime = fix?.let { Instant.now().minusNanos(SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) } ?: Instant.EPOCH
     }
 
     /**
@@ -430,7 +437,7 @@ class LiveUpdatesService : Service() {
         val manager = getSystemService(LocationManager::class.java)
         val provider = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) LocationManager.FUSED_PROVIDER else LocationManager.GPS_PROVIDER
         if (provider !in manager.allProviders) return false
-        location = manager.getLastKnownLocation(provider)
+        receive(manager.getLastKnownLocation(provider))
         val request = LocationRequestCompat.Builder(15_000)
             .setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY)
             .setMinUpdateDistanceMeters(50f)
@@ -445,7 +452,7 @@ class LiveUpdatesService : Service() {
             LocationManagerCompat.removeUpdates(getSystemService(LocationManager::class.java), locationListener)
         }
         tripLocates = false
-        location = null
+        receive(null)
     }
 
     private fun showTrip(state: TripState, alert: TripAlert?): Boolean {
@@ -498,7 +505,8 @@ class LiveUpdatesService : Service() {
             listOfNotNull(clock(state.time), delay).joinToString(" · "),
             state.lastStop?.let { getString(R.string.live_updates_last_stop, it) },
             state.warning?.let { getString(it.text) },
-            state.alternative?.resolve(this),
+            // The likely missed change's alert already names it.
+            state.alternative?.resolve(this)?.takeIf { it != detail },
         )
         val text = lines.joinToString("\n")
         val progress = state.progress?.let { (it * 100).roundToInt() }

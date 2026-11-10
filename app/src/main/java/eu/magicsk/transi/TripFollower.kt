@@ -73,12 +73,10 @@ class TripFollower(
     private val scope = CoroutineScope(parentScope.coroutineContext + Job(parentScope.coroutineContext[Job]))
     private val boards = mutableMapOf<TripTrackerTarget, LiveBoard>()
     private var stopList = emptyList<Stop>()
-    /** What [found] answers: the ride, and where and when from (see [TripMissed]). */
-    private data class Query(val part: Int, val arriving: Int?, val at: Instant?)
-
-    /** The journeys found to the destination for [query]; null until the search answers. */
+    /** The journeys found to the destination for [searched]; null until the search answers. */
     private var found: List<Journey>? = null
-    private var query: Query? = null
+    /** The ride [found] was searched for, without its other connections. */
+    private var searched: TripMissed? = null
     private var searchedAt: Instant? = null
     private var progress: TripProgress? = null
     private var missed: TripMissed? = null
@@ -128,7 +126,7 @@ class TripFollower(
     fun keepFollowing() {
         if (!live.keepFollowing()) return
         found = null
-        query = null
+        searched = null
         searchedAt = null
         save()
         refresh()
@@ -136,7 +134,10 @@ class TripFollower(
 
     /** Takes the ride asked about as missed, so the trip offers the other connections instead of its steps. */
     fun confirmMissed() {
-        if (!live.confirmMissed()) return
+        val index = live.suspected ?: return
+        live.confirmMissed()
+        // They chose the other connections, which the trip shows at once: no alert to tell them again.
+        state = state.copy(alerted = state.alerted + "lost-$index")
         save()
         refresh()
     }
@@ -148,19 +149,18 @@ class TripFollower(
         val fix = fix()
         val before = live.copy()
         val ride = live.locate(fix, journey, now)
-        if (live != before) save()
+        if (live.needsSaving(before)) save()
         val missed = ride?.let {
-            val query = Query(it.part, it.arriving, it.at)
-            if (query != this.query) {
-                // Another ride, change stop or arrival: what was found no longer answers it.
-                this.query = query
+            if (searched?.let(it::canReuse) != true) {
+                // Another ride or change stop, or an earlier arrival: what was found may not answer it.
+                searched = it
                 found = null
                 searchedAt = null
             }
             it.copy(alternatives = found?.let { journeys -> journey.alternatives(journeys, it.part, maxOf(now, it.at ?: now)) })
         }
-        if (missed == null && query != null) {
-            query = null
+        if (missed == null && searched != null) {
+            searched = null
             found = null
             searchedAt = null
         }
@@ -252,10 +252,10 @@ class TripFollower(
             found = emptyList()
             return
         }
-        val query = query
+        val ride = searched
         scope.launch {
             val journeys = search(from, to, maxOf(now, missed.at ?: now))
-            if (this@TripFollower.query != query) return@launch
+            if (searched != ride) return@launch
             found = journeys
             refresh()
         }

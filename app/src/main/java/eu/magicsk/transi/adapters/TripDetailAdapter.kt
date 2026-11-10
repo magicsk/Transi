@@ -492,6 +492,7 @@ class TripDetailAdapter(
         // "Still on the 49?" or "Did you catch the 49?", as the notification asks.
         b.tripSummaryMissedTitle.text = followed.state.title.resolve(context)
         b.tripSummaryMissedText.text = when {
+            asks && missed.byChange -> context.getString(R.string.trip_question_tight_change, line)
             asks -> context.getString(R.string.trip_question_detail)
             missed.kind == TripMissed.Kind.UNREACHABLE -> context.getString(R.string.trip_missed_unreachable, line, changeStop)
             missed.arriving != null -> context.getString(R.string.trip_missed_change, line, changeStop)
