@@ -12,7 +12,9 @@ import eu.magicsk.transi.util.gps
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -71,20 +73,48 @@ data class TripTrackerTarget(val part: Int, val stop: Int)
 /** A trip alert; [key] makes it fire once per step. */
 data class TripAlert(val key: String, val title: TripText, val body: TripText)
 
-/** The traveller's location, good to within [accuracy] metres. */
-data class TripFix(val gps: StopGps, val accuracy: Double)
+/**
+ * The traveller's location, good to within [accuracy] metres; [speed] in metres per second and [course] in degrees
+ * clockwise from north, null when unknown. [time] is when it was measured: it updates every 50 m, so its age is how long
+ * the traveller stayed within that; an unknown time counts as long ago.
+ */
+data class TripFix(
+    val gps: StopGps,
+    val accuracy: Double,
+    val speed: Double? = null,
+    val course: Double? = null,
+    val time: Instant = Instant.EPOCH,
+)
 
 /** Walking pace over the straight line to a stop, slower than on foot to cover the streets' detours. */
 const val TRIP_WALK_METERS_PER_SECOND = 1.0
 
-/** A ride the traveller's location showed them not on, and the other connections found from where they are. */
+/** A ride the traveller is not on or may not be on, and the other connections found for it. */
 data class TripMissed(
     val part: Int,
     /** They rode it for a while, so they got off or the vehicle left its route. */
     val boarded: Boolean,
+    val kind: Kind = Kind.MISSED,
+    /**
+     * The ride arriving at the change to [part], whose alighting stop the other connections leave from at [at], its
+     * expected arrival; null for from where the traveller is, now.
+     */
+    val arriving: Int? = null,
+    val at: Instant? = null,
     /** Null while the search runs. */
     val alternatives: TripAlternatives? = null,
-)
+) {
+    enum class Kind {
+        /** Not on it, by their answer or the live data, so the trip offers the other connections instead of its steps. */
+        MISSED,
+
+        /** The location or a passed tight change suggests they are not on it, so the trip asks. */
+        SUSPECTED,
+
+        /** Live delays make the change to it impossible: the steps stay, and the other connections come with them. */
+        UNREACHABLE,
+    }
+}
 
 /** Other connections to the destination after a missed ride. */
 data class TripAlternatives(
@@ -99,7 +129,8 @@ data class TripAlternatives(
     val best get() = (sameRoute + others).minByOrNull { it.expectedArrival }
 }
 
-enum class TripStep { BOARD, RIDE, CHANGE, WALK, ARRIVED, MISSED }
+/** [MISSED]: the traveller is not on a ride, and the step offers the soonest other connection; [QUESTION]: the trip suspects so, and asks. */
+enum class TripStep { BOARD, RIDE, CHANGE, WALK, ARRIVED, MISSED, QUESTION }
 
 enum class TripWarning(@StringRes val text: Int) {
     TIGHT_CHANGE(R.string.trip_warning_tight),
@@ -114,9 +145,12 @@ data class TripState(
     val step: TripStep,
     /** The line to board, ride or change to; null for walks and the arrival. */
     val line: String?,
-    /** "Board at Hronská", "Get off in 3 stops", "Walk to platform D", "Arrived", "Missed 39". */
+    /** "Board at Hronská", "Get off in 3 stops", "Walk to platform D", "Arrived", "Missed 39", "Still on the 39?". */
     val title: TripText,
-    /** "Platform A · in 4 min", "Hlavná stanica, platform X", "350 m · 31 leaves in 6 min", "Take 83 at 14:49 from Hronská C". */
+    /**
+     * "Platform A · in 4 min", "Hlavná stanica, platform X", "350 m · 31 leaves in 6 min", "Take 83 at 14:49 from Hronská C",
+     * "Or take 83 at 14:49 from Hronská C".
+     */
     val detail: TripText,
     /** When that vehicle leaves or arrives, delay included; the arrival for walks. */
     val time: Instant,
@@ -128,6 +162,10 @@ data class TripState(
     val compact: TripText,
     /** The next change's spare time is short or gone. */
     val warning: TripWarning? = null,
+    /** While boarding or changing, the stop the vehicle to board is at or left last on its live board. */
+    val lastStop: String? = null,
+    /** The soonest other connection while live delays make the next change impossible: "Take 83 at 14:49 from Hronská C". */
+    val alternative: TripText? = null,
     /** Alerts already shown, so each one fires once per step, also after the trip is restored. */
     val alerted: Set<String> = emptySet(),
 )
@@ -163,7 +201,9 @@ fun tripCanEnd(now: Instant, arrival: Instant, awaitsLiveData: Boolean): Boolean
 /**
  * What the live boards showed of a followed journey's vehicles, by part index. Saved with the journey, so a restored
  * trip keeps following the same vehicles from where they got to. Its methods change it in place, like the iOS struct's
- * mutating ones; every collection is replaced, so a [copy] keeps the state it was taken at.
+ * mutating ones; every collection is replaced, so a [copy] keeps the state it was taken at. Every property has a default,
+ * so Gson builds it through the no-argument constructor and a trip saved before a property existed restores with it
+ * empty.
  */
 data class TripLiveData(
     /** Seconds late. */
@@ -184,8 +224,21 @@ data class TripLiveData(
     var offRide: Map<Int, Instant> = emptyMap(),
     /** The ride the traveller is not on, so the trip offers other connections instead of its steps. */
     var missed: Int? = null,
-    /** Rides the traveller kept following after the location found them off, which it no longer checks. */
+    /** Rides the traveller kept following after the trip found them off or asked, which it no longer checks. */
     var kept: Set<Int> = emptySet(),
+    /**
+     * The furthest leg stop whose board dropped each vehicle once due. The board watched stays past it, though a later
+     * board may show the vehicle had not left it yet.
+     */
+    var dropped: Map<Int, Int> = emptyMap(),
+    /** Where each vehicle to board is while its boarding stop's board lists it live: the stop it is at or left last. */
+    var lastStops: Map<Int, String> = emptyMap(),
+    /** When the location last showed the traveller moving along each ride at vehicle speed. */
+    var movedAt: Map<Int, Instant> = emptyMap(),
+    /** The ride the traveller may not be on, which the trip asks about until they answer or the location shows them on it. */
+    var suspected: Int? = null,
+    /** [missed] left before the ride arriving at its change could get there, so its other connections leave from that ride's alighting stop. */
+    var missedChange: Boolean = false,
 ) {
     /** The last leg stop each vehicle left: on the boards, or by the location when that is further on. */
     val positions: Map<Int, Int>
@@ -193,29 +246,32 @@ data class TripLiveData(
 
     /**
      * One refresh of the trip: takes in [fix] against where the boards and the timetable had the vehicles a minute ago
-     * (their whole-minute times and delays may run up to that far ahead), then the ride missed, with the other
-     * connections in [found] (null until the search answers).
+     * (their whole-minute times and delays may run up to that far ahead) and the change at hand, then the ride the trip
+     * offers other connections for, without them yet.
      */
-    fun locate(fix: TripFix?, journey: Journey, found: List<Journey>?, now: Instant): TripMissed? {
+    fun locate(fix: TripFix?, journey: Journey, now: Instant): TripMissed? {
         if (fix != null) {
             val progress = journey.progress(now.minusSeconds(60), journey.delays(delays), passedStops)
             receive(fix, journey, progress, now)
         }
-        return missed?.let { index ->
-            TripMissed(index, index in boarded, found?.let { journey.alternatives(it, index, now) })
-        }
+        receiveChanges(journey, now)
+        return missedRide(journey, now)
     }
 
     /**
-     * Takes in the traveller's location while [progress], from the boards and the timetable, has them riding. On the
-     * vehicle's line and not more than a stop (or 500 m, between far stops) behind it, they ride it, and the stop they
-     * are at counts as reached; near the alighting stop they got off there. Otherwise for 45 s they missed it, once the
-     * vehicle is that far ahead or they are off its line. Without a live delay the vehicle may only be late: it is
-     * missed only by staying at the boarding stop or leaving the line, and not before 5 minutes after it was due.
+     * Takes in the traveller's location while [progress], from the boards and the timetable, has them riding. Moving along
+     * the vehicle's line at vehicle speed, they ride it however far behind they are. Otherwise they ride it on its line and
+     * not more than a stop (or 500 m, between far stops) behind it, and on a ride they boarded until 4 minutes after they
+     * last moved with it, as it may dwell or be stuck with them. The stop they are at counts as reached; near the alighting
+     * stop they got off there. Otherwise for 45 s they may have missed it, once the vehicle is that far ahead or they are
+     * off its line, and the trip asks. Without a live delay the vehicle may only be late: it is asked about only by staying
+     * at the boarding stop or leaving the line, and not before 5 minutes after it was due. Moving with the ride asked
+     * about, or riding it past its boarding stop, answers that they are on it.
      */
     fun receive(fix: TripFix, journey: Journey, progress: TripProgress, now: Instant) {
         if (missed != null) return
         val index = (progress.phase as? TripPhase.Ride)?.part ?: return
+        if (suspected.let { it != null && it != index }) return
         val part = journey.parts.getOrNull(index) ?: return
         val stops = part.legStops
         if (index in kept || located[index] == stops.size - 1) return
@@ -223,11 +279,18 @@ data class TripLiveData(
         val place = part.placement(fix, vehicle) ?: return
         val isLive = delays[index] != null
         val behind = place.stop < vehicle - 1 || place.meters(vehicle) - place.along > 500
-        val rides = place.onLine && (!behind || !isLive && place.along >= 150)
+        // Faster than anyone walks. At that speed a fix comes every 50 m, so one older than 30 s means they stopped.
+        val moving = place.onLine && seconds(fix.time, now) <= 30 && (fix.speed ?: 0.0) >= 3 && place.heads(fix.course)
+        if (moving) movedAt = movedAt + (index to fix.time)
+        val wasBoarded = index in boarded
+        val movedLately = movedAt[index]?.let { seconds(it, now) < 240 } ?: false
+        val rides = place.onLine && (moving || !behind || !isLive && place.along >= 150 || wasBoarded && movedLately)
         val alighted = stops.last().gps?.let { fix.gps.distance(it) <= 300 + fix.accuracy } ?: false
         if (rides || alighted) {
             offRide = offRide - index
             if (rides && place.along >= 150) boarded = boarded + index
+            // A ride boarded before goes on by itself for a while, so only moving with it answers for it.
+            if (suspected == index && (alighted || moving || rides && place.along >= 150 && !wasBoarded)) suspected = null
             val next = if (rides) place.stops.indexOfFirst { it > place.along + 40 }.takeIf { it >= 0 } ?: stops.size else stops.size
             located = located + (index to max(located[index] ?: 0, next - 1))
             return
@@ -235,13 +298,14 @@ data class TripLiveData(
         if (!isLive && now < part.startDeparture.plusSeconds((part.delaySeconds ?: 0) + 300L)) return
         val since = offRide[index] ?: now
         offRide = offRide + (index to since)
-        if (Duration.between(since, now).seconds >= 45) missed = index
+        if (Duration.between(since, now).seconds >= 45 && suspected == null) suspected = index
     }
 
     /**
      * Takes in the leg's departure on [target]'s board, which only reports the vehicle followed (from [busIDs], or the
      * first one live; a regional row standing in for it names none), null while the board does not list it. A stop's
-     * board lists a vehicle with the stop it left last (not this one) until it leaves this stop, then drops it.
+     * board lists a vehicle with the stop it left last (not this one) until it leaves this stop, then drops it. Some
+     * boards drop it by the clock while it is still on the way, so the stop a board lists it at wins over that.
      */
     fun receive(connection: MHDTableData?, target: TripTrackerTarget, journey: Journey, now: Instant) {
         val index = target.part
@@ -251,21 +315,104 @@ data class TripLiveData(
             delays = delays + (index to delay)
             if (connection.busID != REGIONAL_BUS_ID) busIDs = busIDs + (index to connection.busID)
             listed = listed + (target to Instant.ofEpochMilli(connection.departureTime))
+            if (target.stop == 0) {
+                val name = connection.lastStopName.replace("Bratislava, ", "")
+                lastStops = if (name.isEmpty() || name == "none") lastStops - index else lastStops + (index to name)
+            }
             // A loop line passes a stop twice, so take the one nearest before this stop.
             val left = stops.indices.lastOrNull { it < target.stop && sameStop(stops[it].name, connection.lastStopName) }
-            if (left != null) passedStops = passedStops + (index to max(passedStops[index] ?: left, left))
-        } else if (target.stop > 0 && target.stop < stops.size) {
-            val vehicleDelay = (journey.delays(delays)[index] ?: 0).toLong()
-            val due = listed[target]
-            if (due != null) {
-                // Dropped from the board: it left this stop, unless the board only reconnected before it was due.
-                if (now >= due) passedStops = passedStops + (index to max(passedStops[index] ?: target.stop, target.stop))
-            } else if (now >= stops[target.stop].time.plusSeconds(vehicleDelay + 180)) {
-                // Never listed here and long past due (the board-matching tolerance): the vehicle went by unseen or the
-                // boards stopped listing it. Count by the delayed timetable until a board lists it again.
-                passedStops = passedStops - index
+            if (left != null) passedStops = passedStops + (index to left)
+            return
+        }
+        if (target.stop == 0) lastStops = lastStops - index
+        if (target.stop <= 0 || target.stop >= stops.size) return
+        val vehicleDelay = (journey.delays(delays)[index] ?: 0).toLong()
+        val due = listed[target]
+        if (due != null) {
+            // Dropped from the board: it left this stop, unless the board only reconnected before it was due.
+            if (now >= due) {
+                passedStops = passedStops + (index to max(passedStops[index] ?: target.stop, target.stop))
+                dropped = dropped + (index to max(dropped[index] ?: target.stop, target.stop))
+            }
+        } else if (now >= stops[target.stop].time.plusSeconds(vehicleDelay + 180)) {
+            // Never listed here and long past due (the board-matching tolerance): the vehicle went by unseen or the
+            // boards stopped listing it. Count by the delayed timetable until a board lists it again.
+            passedStops = passedStops - index
+        }
+    }
+
+    /**
+     * Takes in the change at hand once its next vehicle's departure passed (or its board's time, if later). Live delays
+     * that made it impossible miss that vehicle: it left before the one arriving could get the traveller there. A tight
+     * change whose next vehicle is not live, or a likely missed one whose arriving vehicle is not live, is asked about once
+     * the trip has them on the next vehicle; a tight one that may have worked out 2 minutes after its departure, so the
+     * location can show them on it first.
+     */
+    fun receiveChanges(journey: Journey, now: Instant) {
+        if (missed != null) return
+        val parts = journey.parts
+        val delays = journey.delays(this.delays)
+        val phase = journey.progress(now, delays).phase
+        val buffers = journey.transferBuffers(delays)
+        for (index in buffers.keys.sorted()) {
+            val buffer = buffers.getValue(index)
+            // Riding to the change, or on paper already on the next vehicle; not while asking about another ride.
+            if (!buffer.isTight || index in kept || index in boarded || suspected.let { it != null && it != index }) continue
+            val arriving = parts.subList(0, index).indexOfLast { !it.isWalk }.takeIf { it >= 0 } ?: continue
+            if (phase != TripPhase.Ride(arriving) && phase != TripPhase.Ride(index)) continue
+            val departure = maxOf(
+                parts[index].startDeparture.plusSeconds((delays[index] ?: 0).toLong()),
+                listed[TripTrackerTarget(index, 0)] ?: Instant.MIN,
+            )
+            if (now < departure) continue
+            val isLive = this.delays[index] != null
+            if (buffer.isLikelyMissed && isLive && this.delays[arriving] != null) {
+                missed = index
+                missedChange = true
+                suspected = null
+                return
+            }
+            if (suspected == null && phase == TripPhase.Ride(index) && now >= departure.plusSeconds(if (buffer.isLikelyMissed) 0 else 120) &&
+                (!isLive || buffer.isLikelyMissed)
+            ) {
+                suspected = index
             }
         }
+    }
+
+    /**
+     * The ride the trip offers other connections for, without them yet: the one missed, the one asked about, or the next
+     * one while live delays make the change to it impossible and the traveller rides or waits for the one before.
+     */
+    fun missedRide(journey: Journey, now: Instant): TripMissed? {
+        val delays = journey.delays(this.delays)
+        missed?.let { index ->
+            val change = if (missedChange) journey.arrival(index, delays) else null
+            return TripMissed(index, index in boarded, arriving = change?.first, at = change?.second)
+        }
+        suspected?.let { return TripMissed(it, it in boarded, TripMissed.Kind.SUSPECTED) }
+        val index = journey.upcomingChange(journey.progress(now, delays).phase) ?: return null
+        if (index in kept || journey.transferBuffers(delays)[index]?.isLikelyMissed != true) return null
+        val change = journey.arrival(index, delays) ?: return null
+        return TripMissed(index, false, TripMissed.Kind.UNREACHABLE, change.first, change.second)
+    }
+
+    /** Keeps following the trip's steps for the ride missed or asked about, which the location then no longer checks; false without one. */
+    fun keepFollowing(): Boolean {
+        val index = missed ?: suspected ?: return false
+        kept = kept + index
+        missed = null
+        suspected = null
+        missedChange = false
+        offRide = emptyMap()
+        return true
+    }
+
+    /** Takes the ride asked about as missed, so the trip offers the other connections instead of its steps; false without one. */
+    fun confirmMissed(): Boolean {
+        missed = suspected ?: return false
+        suspected = null
+        return true
     }
 }
 
@@ -332,16 +479,17 @@ private fun ride(index: Int, part: Part, now: Instant, delay: Long, passed: Int?
 private fun seconds(from: Instant, to: Instant) = Duration.between(from, to).toMillis() / 1000.0
 
 /**
- * The live boards to watch: the boarding stop until the vehicle leaves, then the next stop it reaches, plus the next
- * vehicle's boarding stop while a change lies ahead.
+ * The live boards to watch: the boarding stop until the vehicle leaves, then the next stop it reaches (past the furthest
+ * one in [dropped] that dropped it, by part index), plus the next vehicle's boarding stop while a change lies ahead.
  */
-fun Journey.trackerTargets(progress: TripProgress): List<TripTrackerTarget> = when (val phase = progress.phase) {
+fun Journey.trackerTargets(progress: TripProgress, dropped: Map<Int, Int> = emptyMap()): List<TripTrackerTarget> = when (val phase = progress.phase) {
     is TripPhase.Board -> listOf(TripTrackerTarget(phase.part, 0))
     is TripPhase.Change -> listOf(TripTrackerTarget(phase.part, 0))
     is TripPhase.Ride -> {
         val part = parts[phase.part]
         val last = part.legStops.lastIndex
-        var stop = min(progress.nextStop ?: last, last)
+        // A board that dropped it by the clock keeps dropping it: the next one lists where it is.
+        var stop = min(max(progress.nextStop ?: last, dropped[phase.part]?.let { it + 1 } ?: 0), last)
         // A vehicle ending its run is no departure, so the terminus board will not list it.
         val headsign = part.tripHeadsign
         if (stop == last && headsign != null && terminates(headsign, part.endStopName)) stop -= 1
@@ -354,8 +502,9 @@ fun Journey.trackerTargets(progress: TripProgress): List<TripTrackerTarget> = wh
 }
 
 /**
- * The step at [now], and the alert due that is not in [alerted] yet. [fix] adds the walk to the next stop; [missed]
- * replaces the steps with the other connections.
+ * The step at [now], and the alert due that is not in [alerted] yet. [fix] adds the walk to the next stop; [vehicleStops]
+ * (by part index) shows where the vehicle to board is. A missed or suspected ride replaces the steps with the other
+ * connections or the question; an unreachable one adds the soonest connection.
  */
 fun Journey.update(
     now: Instant,
@@ -364,14 +513,18 @@ fun Journey.update(
     alerted: Set<String> = emptySet(),
     fix: TripFix? = null,
     missed: TripMissed? = null,
+    vehicleStops: Map<Int, String> = emptyMap(),
 ): TripUpdate {
     val progress = progress(now, delays, passedStops)
-    val state = missed?.let { missedState(it, delays, alerted) } ?: state(progress, now, delays, alerted, fix)
+    val state = if (missed != null && missed.kind != TripMissed.Kind.UNREACHABLE) missedState(missed, delays, alerted)
+    else state(progress, now, delays, alerted, fix, vehicleStops).copy(alternative = missed?.alternatives?.best?.offer(asking = false))
     val alert = alert(progress, state, now, delays, missed)
     return TripUpdate(progress, if (alert == null) state else state.copy(alerted = state.alerted + alert.key), alert)
 }
 
-private fun Journey.state(progress: TripProgress, now: Instant, delays: Map<Int, Int>, alerted: Set<String>, fix: TripFix?): TripState {
+private fun Journey.state(
+    progress: TripProgress, now: Instant, delays: Map<Int, Int>, alerted: Set<String>, fix: TripFix?, vehicleStops: Map<Int, String>,
+): TripState {
     val lastTransit = parts.indexOfLast { !it.isWalk }.takeIf { it >= 0 }
     fun shifted(date: Instant, index: Int?) = date.expected(index?.let(delays::get))
     fun minutesLate(index: Int) = delays[index]?.let(::delayMinutes)
@@ -404,10 +557,13 @@ private fun Journey.state(progress: TripProgress, now: Instant, delays: Map<Int,
         }
     }
 
+    // Where the vehicle to board is, while its board lists it live.
+    val vehicleStop = boarding?.let(vehicleStops::get)
+
     fun content(
         step: TripStep, line: String?, title: TripText, detail: TripText, time: Instant, delay: Int? = null,
         fraction: Double? = null, compact: TripText,
-    ) = TripState(step, line, title, detail, time, delay, fraction, compact, warning, alerted)
+    ) = TripState(step, line, title, detail, time, delay, fraction, compact, warning, vehicleStop, alerted = alerted)
 
     return when (phase) {
         is TripPhase.Board -> {
@@ -494,51 +650,52 @@ private fun Journey.state(progress: TripProgress, now: Instant, delays: Map<Int,
     }
 }
 
-/** The other connections in place of the steps, the soonest arrival first. */
+/** The other connections in place of the steps, the soonest arrival first; for a suspected ride, the question whether the traveller is on it. */
 private fun Journey.missedState(missed: TripMissed, delays: Map<Int, Int>, alerted: Set<String>): TripState {
     val part = parts.getOrNull(missed.part)
     val line = part?.routeShortName
-    val ride = missed.alternatives?.best?.parts?.firstOrNull { !it.isWalk }
+    val asks = missed.kind == TripMissed.Kind.SUSPECTED
+    val best = missed.alternatives?.best
+    val ride = best?.firstRide
     val leaves = ride?.let { it.startDeparture.expected(it.delaySeconds) }
-    val detail = when {
-        ride != null && leaves != null -> {
-            val name: Any = ride.startStopName ?: text(R.string.trip_the_stop)
-            text(
-                R.string.trip_take, ride.routeShortName ?: text(R.string.trip_the_next_vehicle_lowercase), clock(leaves),
-                ride.startStopCode?.let { text(R.string.trip_stop_platform, name, it) } ?: name,
-            )
-        }
-        missed.alternatives == null -> text(R.string.trip_finding_connections)
-        else -> text(R.string.trip_no_connections)
+    val title = when {
+        asks -> text(
+            if (missed.boarded) R.string.trip_still_on else R.string.trip_did_you_catch,
+            line?.let { text(R.string.trip_the_line, it) } ?: text(R.string.trip_the_vehicle),
+        )
+        missed.boarded -> text(R.string.trip_off_route)
+        else -> text(R.string.trip_missed, line ?: text(R.string.trip_the_vehicle))
     }
+    val detail = best?.offer(asks) ?: text(if (missed.alternatives == null) R.string.trip_finding_connections else R.string.trip_no_connections)
     return TripState(
-        TripStep.MISSED, ride?.routeShortName ?: line,
-        if (missed.boarded) text(R.string.trip_off_route) else text(R.string.trip_missed, line ?: text(R.string.trip_the_vehicle)),
-        detail,
+        if (asks) TripStep.QUESTION else TripStep.MISSED, if (asks) line else ride?.routeShortName ?: line, title, detail,
         // Until there is another one, when the missed vehicle left.
         leaves ?: part?.let { it.startDeparture.expected(delays[missed.part]) } ?: Instant.EPOCH,
-        compact = text(R.string.trip_missed_compact), alerted = alerted,
+        compact = text(if (asks) R.string.trip_question_compact else R.string.trip_missed_compact), alerted = alerted,
     )
 }
 
 /**
- * The most urgent alert due: a missed ride, a likely missed change, the walk to a vehicle that may leave first, the
- * platform at a change, then getting off.
+ * The most urgent alert due: a missed ride or the question whether the traveller is on one, a likely missed change, the
+ * walk to a vehicle that may leave first, the platform at a change, then getting off.
  */
 private fun Journey.alert(progress: TripProgress, state: TripState, now: Instant, delays: Map<Int, Int>, missed: TripMissed?): TripAlert? {
-    if (missed != null) {
-        // Once the search answered, so the alert says what to take.
-        val alert = TripAlert("lost-${missed.part}", state.title, state.detail)
-        return alert.takeUnless { missed.alternatives == null || it.key in state.alerted }
+    if (missed != null && missed.kind != TripMissed.Kind.UNREACHABLE) {
+        val alert = TripAlert((if (missed.kind == TripMissed.Kind.SUSPECTED) "ask-" else "lost-") + missed.part, state.title, state.detail)
+        // Once the search answered, so the alert says what to take. Once a change alerted as likely missed, with the same
+        // connection, its next vehicle leaving needs no second alert.
+        val told = missed.arriving != null && "missed-${missed.part}" in state.alerted
+        return alert.takeUnless { missed.alternatives == null || told || it.key in state.alerted }
     }
     val due = mutableListOf<TripAlert>()
     val phase = progress.phase
     if (state.warning == TripWarning.LIKELY_MISSED_CHANGE) {
-        upcomingChange(phase)?.let { index ->
+        // With other connections searched, once the search answered, so it names the soonest one.
+        upcomingChange(phase)?.takeIf { missed?.part != it || missed.alternatives != null }?.let { index ->
             val part = parts[index]
             due += TripAlert(
                 "missed-$index", text(R.string.trip_alert_change_missed),
-                text(
+                state.alternative ?: text(
                     R.string.trip_alert_change_missed_body, part.routeShortName ?: text(R.string.trip_the_next_vehicle),
                     part.startStopName ?: text(R.string.trip_the_stop), clock(part.startDeparture.expected(delays[index])),
                 ),
@@ -567,7 +724,7 @@ private fun Journey.alert(progress: TripProgress, state: TripState, now: Instant
 }
 
 /** The change ahead: the vehicle after the current or awaited one. */
-private fun Journey.upcomingChange(phase: TripPhase): Int? = when (phase) {
+fun Journey.upcomingChange(phase: TripPhase): Int? = when (phase) {
     is TripPhase.Board -> nextTransit(phase.part)
     is TripPhase.Ride -> nextTransit(phase.part)
     is TripPhase.Change -> phase.part
@@ -583,6 +740,27 @@ private fun boarding(phase: TripPhase): Int? = when (phase) {
 
 private fun Journey.nextTransit(index: Int): Int? = parts.indices.firstOrNull { it > index && !parts[it].isWalk }
 
+private val Journey.firstRide get() = parts.firstOrNull { !it.isWalk }
+
+/** The ride arriving at the change to part [index], and when it gets there, [delays] (seconds, by part index) included. */
+fun Journey.arrival(index: Int, delays: Map<Int, Int>): Pair<Int, Instant>? {
+    val arriving = parts.subList(0, index).indexOfLast { !it.isWalk }.takeIf { it >= 0 } ?: return null
+    return arriving to parts[arriving].endArrival.expected(delays[arriving])
+}
+
+/**
+ * "Take 83 at 14:49 from Hronská C", or "Or take …" [asking] whether the traveller is on the trip's ride: its first ride,
+ * the search's delay included.
+ */
+fun Journey.offer(asking: Boolean): TripText? {
+    val ride = firstRide ?: return null
+    val stop: Any = ride.startStopName ?: text(R.string.trip_the_stop)
+    return text(
+        if (asking) R.string.trip_or_take else R.string.trip_take, ride.routeShortName ?: text(R.string.trip_the_next_vehicle_lowercase),
+        clock(ride.startDeparture.expected(ride.delaySeconds)), ride.startStopCode?.let { text(R.string.trip_stop_platform, stop, it) } ?: stop,
+    )
+}
+
 /**
  * Near a step the alerts and missed rides are timed by, when the service keeps the device awake for its refreshes:
  * 3 minutes before a vehicle leaves or arrives, and the first 7 minutes of a ride, from its departure shifted by
@@ -590,7 +768,7 @@ private fun Journey.nextTransit(index: Int): Int? = parts.indices.firstOrNull { 
  * off the ride and a refresh.
  */
 fun Journey.isNearAlert(progress: TripProgress, state: TripState, delays: Map<Int, Int>, now: Instant): Boolean {
-    if (state.step == TripStep.MISSED) return false
+    if (state.step == TripStep.MISSED || state.step == TripStep.QUESTION) return false
     val untilStep = seconds(now, state.time)
     return when (val phase = progress.phase) {
         is TripPhase.Board, is TripPhase.Change -> untilStep <= 180
@@ -659,7 +837,19 @@ data class RidePlacement(
     val stop: Double,
     /** Within 250 m of the line (a quarter of the gap between far stops) plus the location's accuracy: the streets curve between stops. */
     val onLine: Boolean,
+    /** The line's direction there, degrees clockwise from north. */
+    val heading: Double,
 ) {
+    /**
+     * Whether [course] (degrees clockwise from north; null when unknown) goes along the line rather than back: within 90°
+     * of its direction, as the streets curve away from the straight line between stops.
+     */
+    fun heads(course: Double?): Boolean {
+        course ?: return true
+        val turn = abs((course - heading) % 360)
+        return turn <= 90 || turn >= 270
+    }
+
     /** Metres along to [stop], a stop index with the fraction on to the next stop. */
     fun meters(stop: Double): Double {
         val lower = min(max(stop.toInt(), 0), stops.size - 2)
@@ -680,6 +870,7 @@ fun Part.placement(fix: TripFix, stop: Double): RidePlacement? {
     var bestRank = Double.MAX_VALUE
     var bestAlong = 0.0
     var bestStop = 0.0
+    var bestHeading = 0.0
     for (index in 1 until points.size) {
         val (ax, ay) = points[index - 1]
         val (bx, by) = points[index]
@@ -698,10 +889,12 @@ fun Part.placement(fix: TripFix, stop: Double): RidePlacement? {
             bestRank = rank
             bestAlong = stops[index - 1] + t * length
             bestStop = at
+            val heading = atan2(dx, dy) * 180 / PI
+            bestHeading = if (heading < 0) heading + 360 else heading
         }
         stops += stops[index - 1] + length
     }
-    return RidePlacement(stops, bestAlong, bestStop, bestOnLine)
+    return RidePlacement(stops, bestAlong, bestStop, bestOnLine, bestHeading)
 }
 
 /** Metres east and north of [origin] on a plane, true to well under 1% across a city. */

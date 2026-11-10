@@ -167,6 +167,7 @@ class LiveUpdatesService : Service() {
             }
             ACTION_END_TRIP -> endTrip()
             ACTION_KEEP_FOLLOWING -> trip?.keepFollowing()
+            ACTION_CONFIRM_MISSED -> trip?.confirmMissed()
             // From the app as it starts, or the system restarting the service after it ended the process. A trip the
             // system restarted gets the location once the app is on screen; showing it again moves the service into the
             // foreground as a location one.
@@ -402,12 +403,20 @@ class LiveUpdatesService : Service() {
     private suspend fun searchAlternatives(from: Stop, to: Stop, at: Instant): List<Journey> =
         searchJourneys(repository, idsbk, offlineRouting, Prefs.get(this), stops.await(), from, to, at)
 
-    /** The last location when it tells stops apart: within 100 m, from the last half hour (it updates every 50 m). */
+    /**
+     * The last location when it tells stops apart: within 100 m, from the last half hour (it updates every 50 m), with its
+     * speed and course where known. Its age is measured on the monotonic clock, which the wall clock may jump against.
+     */
     private fun tripFix(): TripFix? {
         val fix = location ?: return null
         if (!fix.hasAccuracy() || fix.accuracy > 100f) return null
-        if (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos >= Duration.ofMinutes(30).toNanos()) return null
-        return TripFix(StopGps(lon = fix.longitude, lat = fix.latitude), fix.accuracy.toDouble())
+        val age = SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos
+        if (age >= Duration.ofMinutes(30).toNanos()) return null
+        return TripFix(
+            StopGps(lon = fix.longitude, lat = fix.latitude), fix.accuracy.toDouble(),
+            speed = fix.speed.toDouble().takeIf { fix.hasSpeed() }, course = fix.bearing.toDouble().takeIf { fix.hasBearing() },
+            time = Instant.now().minusNanos(age),
+        )
     }
 
     /**
@@ -440,25 +449,35 @@ class LiveUpdatesService : Service() {
     }
 
     private fun showTrip(state: TripState, alert: TripAlert?): Boolean {
-        val endIntent = PendingIntent.getService(
-            this, TRIP_NOTIFICATION_ID, Intent(this, LiveUpdatesService::class.java).setAction(ACTION_END_TRIP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val endIntent = tripAction(ACTION_END_TRIP)
         val notification = tripNotification(state, alert)
             .setOngoing(true)
             .setOnlyAlertOnce(alert == null)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             // Dismissing it stops following, like dismissing the iOS Live Activity.
             .setDeleteIntent(endIntent)
+            // The answers to the trip's question, as on the iOS Live Activity; the running service takes them in the background.
+            .apply {
+                if (state.step != TripStep.QUESTION) return@apply
+                addAction(0, getString(R.string.trip_question_on_it), tripAction(ACTION_KEEP_FOLLOWING))
+                addAction(0, getString(R.string.trip_question_other_connections), tripAction(ACTION_CONFIRM_MISSED))
+            }
             .addAction(0, getString(R.string.trip_end), endIntent)
             .build()
         return show(TRIP_NOTIFICATION_ID, notification)
     }
 
+    private fun tripAction(action: String) = PendingIntent.getService(
+        this, TRIP_NOTIFICATION_ID, Intent(this, LiveUpdatesService::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     /**
-     * The iOS trip Live Activity: the line's icon and colour, the step's title, detail, time and delay, the ride's progress
-     * in the line colour and the change warning; an alert shows its title and body. Android 16+ promotes it to a Live
-     * Update with the status bar chip; older versions colour it and show the progress below the text.
+     * The iOS trip Live Activity: the line's icon and colour, the step's title, detail, time and delay, where the vehicle to
+     * board is (as a departure's notification shows its last stop), the ride's progress in the line colour, the change
+     * warning and the soonest other connection when the change is impossible; an alert shows its title and body. Android
+     * 16+ promotes it to a Live Update with the status bar chip; older versions colour it and show the progress below the
+     * text.
      */
     private fun tripNotification(state: TripState, alert: TripAlert?): NotificationCompat.Builder {
         val promoted = NotificationManagerCompat.from(this).canPostPromotedNotifications()
@@ -468,13 +487,19 @@ class LiveUpdatesService : Service() {
             when {
                 line != null -> getLineColor(line, false)
                 state.step == TripStep.ARRIVED -> R.color.table_green
-                state.step == TripStep.MISSED -> R.color.table_orange
+                state.step == TripStep.MISSED || state.step == TripStep.QUESTION -> R.color.table_orange
                 else -> R.color.table_grey
             },
         )
         val detail = (alert?.body ?: state.detail).resolve(this)
         val delay = state.delay?.let { minutes -> delayText(minutes, "online").let { (res, value) -> getString(res, value) } }
-        val lines = listOfNotNull(detail, listOfNotNull(clock(state.time), delay).joinToString(" · "), state.warning?.let { getString(it.text) })
+        val lines = listOfNotNull(
+            detail,
+            listOfNotNull(clock(state.time), delay).joinToString(" · "),
+            state.lastStop?.let { getString(R.string.live_updates_last_stop, it) },
+            state.warning?.let { getString(it.text) },
+            state.alternative?.resolve(this),
+        )
         val text = lines.joinToString("\n")
         val progress = state.progress?.let { (it * 100).roundToInt() }
         return NotificationCompat.Builder(this, channel(alert != null))
@@ -642,6 +667,7 @@ class LiveUpdatesService : Service() {
         private const val ACTION_START_TRIP = "eu.magicsk.transi.action.START_TRIP"
         private const val ACTION_END_TRIP = "eu.magicsk.transi.action.END_TRIP"
         private const val ACTION_KEEP_FOLLOWING = "eu.magicsk.transi.action.KEEP_FOLLOWING_TRIP"
+        private const val ACTION_CONFIRM_MISSED = "eu.magicsk.transi.action.CONFIRM_MISSED_TRIP"
         private const val ACTION_RESTORE_TRIP = "eu.magicsk.transi.action.RESTORE_TRIP"
         private const val EXTRA_DEPARTURE = "departure"
         private const val EXTRA_STOP = "stop"
@@ -685,9 +711,14 @@ class LiveUpdatesService : Service() {
             context.startService(Intent(context, LiveUpdatesService::class.java).setAction(ACTION_END_TRIP))
         }
 
-        /** Goes on with the trip's steps after a missed ride; that ride is no longer checked. */
+        /** Goes on with the trip's steps after a missed ride or the question about one ("I'm on it"); that ride is no longer checked. */
         fun keepFollowingTrip(context: Context) {
             context.startService(Intent(context, LiveUpdatesService::class.java).setAction(ACTION_KEEP_FOLLOWING))
+        }
+
+        /** Takes the ride the trip asks about as missed ("Other connections"), so it offers the other connections. */
+        fun confirmMissedTrip(context: Context) {
+            context.startService(Intent(context, LiveUpdatesService::class.java).setAction(ACTION_CONFIRM_MISSED))
         }
 
         /**

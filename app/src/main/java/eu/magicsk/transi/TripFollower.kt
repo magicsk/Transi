@@ -12,6 +12,7 @@ import eu.magicsk.transi.data.models.TripPhase
 import eu.magicsk.transi.data.models.TripProgress
 import eu.magicsk.transi.data.models.TripState
 import eu.magicsk.transi.data.models.TripTrackerTarget
+import eu.magicsk.transi.data.models.alternatives
 import eu.magicsk.transi.data.models.delays
 import eu.magicsk.transi.data.models.distance
 import eu.magicsk.transi.data.models.isNearAlert
@@ -72,8 +73,12 @@ class TripFollower(
     private val scope = CoroutineScope(parentScope.coroutineContext + Job(parentScope.coroutineContext[Job]))
     private val boards = mutableMapOf<TripTrackerTarget, LiveBoard>()
     private var stopList = emptyList<Stop>()
-    /** The journeys found to the destination since the ride was missed; null until the search answers. */
+    /** What [found] answers: the ride, and where and when from (see [TripMissed]). */
+    private data class Query(val part: Int, val arriving: Int?, val at: Instant?)
+
+    /** The journeys found to the destination for [query]; null until the search answers. */
     private var found: List<Journey>? = null
+    private var query: Query? = null
     private var searchedAt: Instant? = null
     private var progress: TripProgress? = null
     private var missed: TripMissed? = null
@@ -81,7 +86,7 @@ class TripFollower(
 
     /** The step shown; a restored trip keeps the alerts it already gave. */
     var state: TripState = Instant.now().let { now ->
-        journey.update(now, journey.delays(live.delays), live.positions, missed = live.locate(null, journey, null, now)).state
+        journey.update(now, journey.delays(live.delays), live.positions, missed = live.missedRide(journey, now), vehicleStops = live.lastStops).state
     }.let { if (saved == null) it else it.copy(alerted = saved.alerted) }
         private set
 
@@ -119,14 +124,19 @@ class TripFollower(
         trips.publish(null)
     }
 
-    /** Keeps following the trip after the location found the traveller off it, which then no longer checks that ride. */
+    /** Keeps following the trip's steps for the ride missed or asked about, which the location then no longer checks. */
     fun keepFollowing() {
-        val index = live.missed ?: return
-        live.kept = live.kept + index
-        live.missed = null
-        live.offRide = emptyMap()
+        if (!live.keepFollowing()) return
         found = null
+        query = null
         searchedAt = null
+        save()
+        refresh()
+    }
+
+    /** Takes the ride asked about as missed, so the trip offers the other connections instead of its steps. */
+    fun confirmMissed() {
+        if (!live.confirmMissed()) return
         save()
         refresh()
     }
@@ -137,17 +147,33 @@ class TripFollower(
         val now = Instant.now()
         val fix = fix()
         val before = live.copy()
-        val missed = live.locate(fix, journey, found, now)
+        val ride = live.locate(fix, journey, now)
         if (live != before) save()
-        if (missed != null && missed.alternatives?.isEmpty != false) findAlternatives(missed.part, now, fix)
+        val missed = ride?.let {
+            val query = Query(it.part, it.arriving, it.at)
+            if (query != this.query) {
+                // Another ride, change stop or arrival: what was found no longer answers it.
+                this.query = query
+                found = null
+                searchedAt = null
+            }
+            it.copy(alternatives = found?.let { journeys -> journey.alternatives(journeys, it.part, maxOf(now, it.at ?: now)) })
+        }
+        if (missed == null && query != null) {
+            query = null
+            found = null
+            searchedAt = null
+        }
+        if (missed != null && missed.alternatives?.isEmpty != false) findAlternatives(missed, now, fix)
         this.missed = missed
-        val update = journey.update(now, journey.delays(live.delays), live.positions, state.alerted, fix, missed)
+        val update = journey.update(now, journey.delays(live.delays), live.positions, state.alerted, fix, missed, live.lastStops)
         progress = update.progress
+        val isMissed = missed?.kind == TripMissed.Kind.MISSED
         when {
             // Once a ride is missed, the trip's vehicles no longer matter.
-            update.progress.phase != TripPhase.Arrived -> watch(if (missed == null) journey.trackerTargets(update.progress) else emptyList())
+            update.progress.phase != TripPhase.Arrived -> watch(if (isMissed) emptyList() else journey.trackerTargets(update.progress, live.dropped))
             // A missed trip ends when it would have arrived.
-            missed != null || tripCanEnd(now, update.state.time, awaitsLiveData) -> {
+            isMissed || tripCanEnd(now, update.state.time, awaitsLiveData) -> {
                 end()
                 onEnd(update.state)
                 return
@@ -192,6 +218,7 @@ class TripFollower(
             // Stop indices now point into the full stop lists.
             watch(emptyList())
             live.passedStops = live.passedStops - missing.toSet()
+            live.dropped = live.dropped - missing.toSet()
             live.located = live.located - missing.toSet()
             live.listed = live.listed.filterKeys { it.part !in missing }
             journey = loaded
@@ -201,27 +228,34 @@ class TripFollower(
     }
 
     /**
-     * Searches from the stop nearest [fix] to the trip's destination, again 2 minutes after a search found nothing still
-     * to catch. Without a location it searches from the boarding stop of a ride not boarded, and waits for one after a
-     * boarded ride, which took the traveller away from that stop.
+     * Searches to the trip's destination: from the change stop at the arriving ride's expected arrival, else from the stop
+     * nearest [fix] now; again 2 minutes after a search found nothing still to catch. Without a location it searches from
+     * the boarding stop of a ride not boarded, and waits for one after a boarded ride, which took the traveller away from
+     * that stop.
      */
-    private fun findAlternatives(index: Int, now: Instant, fix: TripFix?) {
-        if (fix == null && index in live.boarded) return
+    private fun findAlternatives(missed: TripMissed, now: Instant, fix: TripFix?) {
+        val index = missed.part
+        val change = missed.arriving?.let(journey.parts::getOrNull)
+        if (change == null && fix == null && index in live.boarded) return
         if (searchedAt?.let { Duration.between(it, now).seconds < 120 } == true) return
         searchedAt = now
         val part = journey.parts[index]
-        // Measured from the fix: the stops list is sorted by the location only some time after it updates.
-        val from = if (fix != null) stopList.filter { it.id > 0 }.minByOrNull { fix.gps.distance(it.gps) }
-        else stopList.stop(part.startStationId, part.startStopName, part.startStopCode)
+        val from = when {
+            change != null -> stopList.stop(change.endStationId, change.endStopName, change.endStopCode)
+            // Measured from the fix: the stops list is sorted by the location only some time after it updates.
+            fix != null -> stopList.filter { it.id > 0 }.minByOrNull { fix.gps.distance(it.gps) }
+            else -> stopList.stop(part.startStationId, part.startStopName, part.startStopCode)
+        }
         val last = journey.parts.last()
         val to = stopList.stop(last.endStationId, last.endStopName, null)
         if (from == null || to == null) {
             found = emptyList()
             return
         }
+        val query = query
         scope.launch {
-            val journeys = search(from, to, now)
-            if (live.missed != index) return@launch
+            val journeys = search(from, to, maxOf(now, missed.at ?: now))
+            if (this@TripFollower.query != query) return@launch
             found = journeys
             refresh()
         }
@@ -250,11 +284,11 @@ class TripFollower(
 
     private fun receive(connection: MHDTableData?, target: TripTrackerTarget) {
         if (ended) return
-        val followed = Triple(live.delays, live.busIDs, live.passedStops)
+        val followed = listOf(live.delays, live.busIDs, live.passedStops, live.dropped, live.lastStops)
         live.receive(connection, target, journey, Instant.now())
         if (connection?.liveDelaySeconds != null) awaitsLiveData = false
         // Saved when a delay, the vehicle or its position changes, not on every board update.
-        if (followed != Triple(live.delays, live.busIDs, live.passedStops)) save()
+        if (followed != listOf(live.delays, live.busIDs, live.passedStops, live.dropped, live.lastStops)) save()
         refresh()
     }
 }

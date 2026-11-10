@@ -246,7 +246,8 @@ fun tripDetailRows(state: TripDetailState, coverage: TicketCoverage, notificatio
 
 /**
  * The trip detail sheet's list. Taps focus the map ([onFocus]), retry a leg's stops, show the stops in between, start,
- * end or schedule following the trip, keep following it after a missed ride, or follow another connection instead.
+ * end or schedule following the trip, keep following it after a missed ride, answer whether the traveller is on a ride,
+ * or follow another connection instead.
  */
 class TripDetailAdapter(
     private val onFocus: (MapFocus) -> Unit,
@@ -257,6 +258,7 @@ class TripDetailAdapter(
     private val onScheduleTrip: () -> Unit,
     private val onCancelSchedule: () -> Unit,
     private val onKeepFollowing: () -> Unit,
+    private val onConfirmMissed: () -> Unit,
     private val onAlternative: (Journey) -> Unit,
 ) : ListAdapter<TripDetailRow, RecyclerView.ViewHolder>(TripDetailRowDiff) {
     class SummaryHolder(val binding: TripDetailSummaryBinding) : RecyclerView.ViewHolder(binding.root)
@@ -415,7 +417,7 @@ class TripDetailAdapter(
             b.tripSummary, AccessibilityActionCompat.ACTION_CLICK, context.getString(R.string.trip_detail_summary_action), null,
         )
 
-        bindMissed(b, journey, row.trip.followed?.missed, texts)
+        bindMissed(b, journey, row.trip.followed, texts)
         b.tripSummaryActions.isVisible = journey.rideCount > 0
         bindTripButton(b, row.trip)
         b.tripSummaryTicket.bind(row.coverage)
@@ -423,7 +425,10 @@ class TripDetailAdapter(
         b.tripSummaryArrived.isVisible = row.arrived
     }
 
-    /** The followed trip's step above the summary, as in its notification: the line or an icon, title, detail, warning. */
+    /**
+     * The followed trip's step above the summary, as in its notification: the line or an icon, title, detail, where the
+     * vehicle to board is, warning, and the soonest other connection when the change is impossible.
+     */
     private fun bindLiveStep(b: TripDetailSummaryBinding, step: TripState?) {
         b.tripSummaryStep.isVisible = step != null
         step ?: return
@@ -436,7 +441,7 @@ class TripDetailAdapter(
         } else {
             val color = when (step.step) {
                 TripStep.ARRIVED -> ContextCompat.getColor(context, R.color.table_green)
-                TripStep.MISSED -> ContextCompat.getColor(context, R.color.table_orange)
+                TripStep.MISSED, TripStep.QUESTION -> ContextCompat.getColor(context, R.color.table_orange)
                 else -> MaterialColors.getColor(b.root, androidx.appcompat.R.attr.colorPrimary)
             }
             b.tripSummaryStepIcon.setImageResource(tripIcon(step))
@@ -444,6 +449,10 @@ class TripDetailAdapter(
         }
         b.tripSummaryStepTitle.text = step.title.resolve(context)
         b.tripSummaryStepDetail.text = step.detail.resolve(context)
+        b.tripSummaryStepLastStop.isVisible = step.lastStop != null
+        b.tripSummaryStepLastStop.text = step.lastStop
+        b.tripSummaryStepAlternative.isVisible = step.alternative != null
+        b.tripSummaryStepAlternative.text = step.alternative?.resolve(context)
         val warning = step.warning
         b.tripSummaryStepWarning.isVisible = warning != null
         warning ?: return
@@ -460,19 +469,37 @@ class TripDetailAdapter(
         step ?: return ""
         return step.line?.let { context.getString(R.string.trip_step_line_spoken, it) }.orEmpty() +
             context.getString(R.string.trip_step_spoken, step.title.resolve(context), step.detail.resolve(context)) +
-            step.warning?.let { context.getString(R.string.trip_warning_spoken, context.getString(it.text)) }.orEmpty()
+            step.lastStop?.let { context.getString(R.string.trip_step_last_stop_spoken, it) }.orEmpty() +
+            step.warning?.let { context.getString(R.string.trip_warning_spoken, context.getString(it.text)) }.orEmpty() +
+            step.alternative?.let { context.getString(R.string.trip_warning_spoken, it.resolve(context)) }.orEmpty()
     }
 
-    /** After a missed ride: the other connections from where the traveller is, or keep following the trip. */
-    private fun bindMissed(b: TripDetailSummaryBinding, journey: Journey, missed: TripMissed?, texts: Texts) {
+    /**
+     * A ride the traveller is not on: the other connections, to follow one instead, or keep following the trip. While the
+     * trip only suspects it, the question whether they are on it, as its notification asks; while live delays make the
+     * change to it impossible, the other connections from the change stop beside the steps.
+     */
+    private fun bindMissed(b: TripDetailSummaryBinding, journey: Journey, followed: FollowedTrip?, texts: Texts) {
+        val missed = followed?.missed
         b.tripSummaryMissed.isVisible = missed != null
         missed ?: return
         val context = b.root.context
         val line = journey.parts.getOrNull(missed.part)?.routeShortName.orEmpty()
-        b.tripSummaryMissedText.text =
-            context.getString(if (missed.boarded) R.string.trip_missed_off_route else R.string.trip_missed_left_without_you, line)
-        val alternatives = missed.alternatives
-        b.tripSummaryMissedSearching.isVisible = alternatives == null
+        val asks = missed.kind == TripMissed.Kind.SUSPECTED
+        // The stop the vehicle arriving late gets the traveller to.
+        val changeStop = missed.arriving?.let { journey.parts.getOrNull(it)?.endStopName }.orEmpty()
+        b.tripSummaryMissedTitle.isVisible = asks
+        // "Still on the 49?" or "Did you catch the 49?", as the notification asks.
+        b.tripSummaryMissedTitle.text = followed.state.title.resolve(context)
+        b.tripSummaryMissedText.text = when {
+            asks -> context.getString(R.string.trip_question_detail)
+            missed.kind == TripMissed.Kind.UNREACHABLE -> context.getString(R.string.trip_missed_unreachable, line, changeStop)
+            missed.arriving != null -> context.getString(R.string.trip_missed_change, line, changeStop)
+            missed.boarded -> context.getString(R.string.trip_missed_off_route, line)
+            else -> context.getString(R.string.trip_missed_left_without_you, line)
+        }
+        val alternatives = missed.alternatives.takeUnless { asks }
+        b.tripSummaryMissedSearching.isVisible = !asks && alternatives == null
         b.tripSummaryMissedNone.isVisible = alternatives?.isEmpty == true
         val list = b.tripSummaryAlternatives
         list.removeAllViews()
@@ -480,9 +507,22 @@ class TripDetailAdapter(
             addAlternatives(list, R.string.trip_same_route, alternatives.sameRoute, texts)
             addAlternatives(list, R.string.trip_other_routes, alternatives.others, texts)
         }
+        // An unreachable change keeps the trip's steps anyway.
+        b.tripSummaryKeepFollowing.isVisible = missed.kind == TripMissed.Kind.MISSED
         b.tripSummaryKeepFollowing.setOnClickListener { onKeepFollowing() }
         ViewCompat.replaceAccessibilityAction(
             b.tripSummaryKeepFollowing, AccessibilityActionCompat.ACTION_CLICK, context.getString(R.string.trip_keep_following_action), null,
+        )
+        b.tripSummaryOnIt.isVisible = asks
+        b.tripSummaryOtherConnections.isVisible = asks
+        b.tripSummaryOnIt.setOnClickListener { onKeepFollowing() }
+        b.tripSummaryOtherConnections.setOnClickListener { onConfirmMissed() }
+        ViewCompat.replaceAccessibilityAction(
+            b.tripSummaryOnIt, AccessibilityActionCompat.ACTION_CLICK, context.getString(R.string.trip_keep_following_action), null,
+        )
+        ViewCompat.replaceAccessibilityAction(
+            b.tripSummaryOtherConnections, AccessibilityActionCompat.ACTION_CLICK,
+            context.getString(R.string.trip_question_other_connections_action), null,
         )
     }
 

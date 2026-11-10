@@ -75,6 +75,16 @@
     <string name="trip_no_connections">No other connections found</string>
     <string name="trip_missed_compact">Missed</string>
 
+    <!-- A ride the trip suspects the traveller is not on: "Still on the 49?", "Did you catch the 49?", "Or take 83 at 14:49 from Hronská C". -->
+    <string name="trip_still_on">Still on %s?</string>
+    <string name="trip_did_you_catch">Did you catch %s?</string>
+    <string name="trip_the_line">the %s</string>
+    <string name="trip_or_take">Or take %1$s at %2$s from %3$s</string>
+    <string name="trip_question_compact">On it?</string>
+    <string name="trip_question_on_it">I\'m on it</string>
+    <string name="trip_question_other_connections">Other connections</string>
+    <string name="trip_question_other_connections_action">Offer other connections to your destination</string>
+
     <!-- Alerts -->
     <string name="trip_alert_change_missed">Change likely missed</string>
     <string name="trip_alert_change_missed_body">%1$s leaves %2$s at %3$s</string>
@@ -93,6 +103,10 @@
     <string name="trip_warning_spoken">%s. </string>
     <string name="trip_missed_left_without_you">The %s left without you. Follow another connection from where you are:</string>
     <string name="trip_missed_off_route">You\'re away from the route of the %s. Follow another connection from where you are:</string>
+    <string name="trip_question_detail">Your location suggests you may not be on it.</string>
+    <string name="trip_missed_unreachable">Live delays leave no time to change to the %1$s. Other connections from %2$s:</string>
+    <string name="trip_missed_change">The %1$s left before you could get there. Follow another connection from %2$s:</string>
+    <string name="trip_step_last_stop_spoken">Vehicle at or past %s. </string>
     <string name="trip_missed_none_found">No other connections found.</string>
     <string name="trip_same_route">Same route</string>
     <string name="trip_other_routes">Other routes</string>

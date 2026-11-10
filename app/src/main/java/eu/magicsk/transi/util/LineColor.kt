@@ -109,13 +109,14 @@ fun vehicleIcon(lineNum: String): Int = when {
     else -> R.drawable.ic_bus
 }
 
-/** The followed trip's step: arrived, missed, else its line's vehicle or a walk. */
+/** The followed trip's step: arrived, missed, asked about, else its line's vehicle or a walk. */
 @DrawableRes
 fun tripIcon(state: TripState): Int {
     val line = state.line
     return when {
         state.step == TripStep.ARRIVED -> R.drawable.ic_check_circle
         state.step == TripStep.MISSED -> R.drawable.ic_warning
+        state.step == TripStep.QUESTION -> R.drawable.ic_help
         line == null -> R.drawable.ic_directions_walk
         else -> vehicleIcon(line)
     }
