@@ -1,5 +1,6 @@
 package eu.magicsk.transi.repository
 
+import com.google.gson.stream.MalformedJsonException
 import dagger.hilt.android.scopes.ActivityScoped
 import eu.magicsk.transi.data.models.BApiTrip
 import eu.magicsk.transi.data.models.TicketCatalogue
@@ -14,6 +15,8 @@ import eu.magicsk.transi.data.remote.responses.StopsVersion
 import eu.magicsk.transi.data.remote.responses.TimetableManifest
 import eu.magicsk.transi.data.remote.responses.idsbk.*
 import eu.magicsk.transi.util.Resource
+import kotlinx.coroutines.delay
+import java.io.IOException
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -53,7 +56,25 @@ class DataRepository @Inject constructor(
 
     suspend fun getTripStops(xSession: String, tripId: Int): Resource<BApiTrip> = call { idsbkApi.getTrip(tripId, xSession) }
 
-    suspend fun getTimetableShape(endpoint: String): Resource<TimetableShape> = call { api.getTimetableShape(endpoint) }
+    /**
+     * The ride shape at [endpoint], asking again every [retryDelayMs] while offline or timed out, as on a followed trip
+     * that loses its signal, until the caller is cancelled. Null after the server's error or a malformed answer.
+     */
+    suspend fun getTimetableShape(endpoint: String, retryDelayMs: Long = 30_000): TimetableShape? {
+        while (true) {
+            try {
+                return api.getTimetableShape(endpoint)
+            } catch (_: MalformedJsonException) {
+                return null
+            } catch (_: IOException) {
+                delay(retryDelayMs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return null
+            }
+        }
+    }
 
     suspend fun getStops(): Resource<Stops> = call { api.getStops() }
 

@@ -136,11 +136,12 @@ class TripDetailViewModel @Inject constructor(
     }
 
     // ponytail: once per screen for each ride whose stops all have a position, so reopening a journey fetches its
-    // shapes again; an app-wide cache if that shows. Offline or on an error the ride stays straight.
+    // shapes again; an app-wide cache if that shows. Until it loads, asked again while offline, or on the server's
+    // error the ride stays straight.
     private fun requestShapes(journey: Journey) {
         journey.parts.mapNotNull { it.shapeEndpoint }.filter(requestedShapes::add).forEach { endpoint ->
             viewModelScope.launch {
-                repository.getTimetableShape(endpoint).data?.let { shape -> update { copy(shapes = shapes + (endpoint to shape)) } }
+                repository.getTimetableShape(endpoint)?.let { shape -> update { copy(shapes = shapes + (endpoint to shape)) } }
             }
         }
     }
