@@ -1,5 +1,6 @@
 package eu.magicsk.transi.repository
 
+import com.google.gson.stream.MalformedJsonException
 import eu.magicsk.transi.data.models.TimetableShape
 import eu.magicsk.transi.data.remote.ApiRequests
 import eu.magicsk.transi.data.remote.GithubRequests
@@ -69,5 +70,10 @@ class DataRepositoryTest {
         val (failed, failedRequests) = repository(serverError)
         assertNull("the server's error is final", failed.getTimetableShape("timetable/shape", retryDelayMs = 1))
         assertEquals(1, failedRequests())
+
+        // An IOException too, so it must be caught before the ones asked again.
+        val (malformed, malformedRequests) = repository(MalformedJsonException("<html>"))
+        assertNull("a malformed answer is final", malformed.getTimetableShape("timetable/shape", retryDelayMs = 1))
+        assertEquals(1, malformedRequests())
     }
 }
