@@ -162,6 +162,7 @@ class MHDTableAdapter(
             if (holder.nowIndicator != indicator) {
                 holder.nowIndicator = indicator
                 val drawable = ResourcesCompat.getDrawable(context.resources, indicator, context.theme)
+                (time.compoundDrawablesRelative[0] as? Animatable)?.stop()
                 time.text = ""
                 // A compound drawable keeps its intrinsic size; as a background it stretched to the text line height.
                 time.setCompoundDrawablesRelativeWithIntrinsicBounds(drawable, null, null, null)
@@ -169,8 +170,12 @@ class MHDTableAdapter(
             }
             time.contentDescription = text
         } else {
-            holder.nowIndicator = 0
-            time.setCompoundDrawablesRelative(null, null, null, null)
+            if (holder.nowIndicator != 0) {
+                // Setting them relayouts the row, even when there are none.
+                (time.compoundDrawablesRelative[0] as? Animatable)?.stop()
+                time.setCompoundDrawablesRelative(null, null, null, null)
+                holder.nowIndicator = 0
+            }
             time.text = text
             time.contentDescription = null
         }
