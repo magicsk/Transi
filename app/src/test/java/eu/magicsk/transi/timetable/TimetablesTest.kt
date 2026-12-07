@@ -84,11 +84,27 @@ class TimetablesTest {
 
     @Test
     fun minutesGroupByHourInFirstSeenOrder() {
-        val rows = groupByHour(listOf(305, 325, 361, 1445, 1500))
+        val rows = groupByHour(listOf(5, 305, 325, 361, 1445, 1500))
         assertEquals(
-            listOf("05" to listOf("05", "25"), "06" to listOf("01"), "00" to listOf("05"), "01" to listOf("00")),
+            listOf(
+                TimetableHour("00", listOf("05"), nextDay = false),
+                TimetableHour("05", listOf("05", "25"), nextDay = false),
+                TimetableHour("06", listOf("01"), nextDay = false),
+                // A night trip at 24:05 follows 23:xx; it no longer joins the morning's 00:05.
+                TimetableHour("00", listOf("05"), nextDay = true),
+                TimetableHour("01", listOf("00"), nextDay = true),
+            ),
             rows,
         )
+    }
+
+    @Test
+    fun linesLoadFromTheServerWithIdsbkAsItsBackup() {
+        val server = TimetableSource.SERVER
+        val idsbk = TimetableSource.IDSBK
+        assertEquals(listOf(server, idsbk), routeSources(offline = false, serverFailed = false))
+        assertEquals("a failed server line switches the list", listOf(idsbk), routeSources(false, serverFailed = true))
+        assertEquals("the offline database wins", listOf(TimetableSource.OFFLINE), routeSources(true, serverFailed = true))
     }
 
     @Test
