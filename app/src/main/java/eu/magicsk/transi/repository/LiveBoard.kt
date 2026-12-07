@@ -7,10 +7,12 @@ import eu.magicsk.transi.data.models.parseTabs
 import eu.magicsk.transi.data.models.parseVehicle
 import eu.magicsk.transi.data.models.regionalDepartures
 import eu.magicsk.transi.data.models.replacePlatforms
+import android.util.Log
 import eu.magicsk.transi.data.remote.responses.Stop
 import io.socket.client.IO
 import io.socket.client.Manager
 import io.socket.client.Socket
+import io.socket.client.onEnginePacket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -59,6 +61,13 @@ class LiveBoard(
     private var restarting = false
     private var regionalJob: Job? = null
     private val wholeBoard = WholeBoard()
+    /** Watches the connection every 10 s while the board is kept connected; see [checkConnection]. */
+    private var watchdog: Job? = null
+    /** Starts the connection over while it is not up 10 s after an attempt (iOS checkConnectedSoon). */
+    private var connectCheck: Job? = null
+    /** When the server last sent anything, its pings included, or the board connected. Written on the socket thread. */
+    @Volatile
+    private var lastHeard = 0L
 
     // forceNew gives every board its own connection to the same server: the table's and each followed stop's.
     private val socket: Socket = IO.socket(URI.create("https://imhd.sk/"), IO.Options().apply {
@@ -70,8 +79,12 @@ class LiveBoard(
     })
 
     init {
+        socket.io().onEnginePacket { lastHeard = System.currentTimeMillis() }
         socket.on(Socket.EVENT_CONNECT) {
+            lastHeard = System.currentTimeMillis()
+            Log.i(TAG, "Connected")
             scope.launch {
+                connectCheck?.cancel()
                 wholeBoard.onConnect(System.currentTimeMillis())
                 startUpdater()
             }
@@ -118,6 +131,7 @@ class LiveBoard(
     /** Keep the board connected. */
     fun connect() {
         active = true
+        startWatchdog()
         if (stop == null) return
         if (socket.connected()) {
             emitStart()
@@ -125,11 +139,14 @@ class LiveBoard(
         } else {
             onStatus(Status.CONNECTING)
             socket.connect()
+            checkConnectedSoon()
         }
     }
 
     fun disconnect() {
         active = false
+        watchdog?.cancel()
+        connectCheck?.cancel()
         socket.disconnect()
     }
 
@@ -139,6 +156,7 @@ class LiveBoard(
         onStatus(Status.CONNECTING)
         socket.disconnect()
         socket.connect()
+        checkConnectedSoon()
     }
 
     fun setStop(newStop: Stop?) {
@@ -160,9 +178,62 @@ class LiveBoard(
     /** Disconnects for good; the board is unusable afterwards. */
     fun close() {
         regionalJob?.cancel()
+        watchdog?.cancel()
+        connectCheck?.cancel()
         socket.off()
         socket.io().off()
         socket.disconnect()
+    }
+
+    private fun startWatchdog() {
+        if (watchdog?.isActive == true) return
+        watchdog = scope.launch {
+            while (isActive) {
+                delay(WATCHDOG_MILLIS)
+                checkConnection(System.currentTimeMillis())
+            }
+        }
+    }
+
+    // iOS reconnectIfSilent and updateConnections: a connection that died without a word is started over, one that is
+    // down is retried, and while it is down the rows that left are dropped, since only the socket removes them.
+    private fun checkConnection(now: Long) {
+        if (stop == null) return
+        val connected = socket.connected()
+        if (isSilent(connected, lastHeard, now)) {
+            Log.i(TAG, "Nothing from the server for 40 s, reconnecting")
+            lastHeard = now
+            reconnect()
+            return
+        }
+        if (connected) return
+        // The server dropping the subscription leaves the socket disconnected for good; Socket.IO retries only lost
+        // connections.
+        checkConnectedSoon()
+        val socketLeft = withoutDeparted(socketRows, now)
+        val regionalLeft = withoutDeparted(regionalRows, now)
+        if (socketLeft.size != socketRows.size || regionalLeft.size != regionalRows.size) {
+            socketRows = socketLeft
+            regionalRows = regionalLeft
+            publish()
+        }
+    }
+
+    /**
+     * A connection the network dropped unnoticed, or a subscription the server never answered, leaves the socket
+     * connecting until Socket.IO's own check, up to about a minute: starts it over while it isn't up 10 s later.
+     */
+    private fun checkConnectedSoon() {
+        if (connectCheck?.isActive == true) return
+        connectCheck = scope.launch {
+            while (isActive) {
+                delay(CONNECT_CHECK_MILLIS)
+                if (!active || stop == null || socket.connected()) return@launch
+                Log.i(TAG, "Still not connected after 10 s, starting over")
+                socket.disconnect()
+                socket.connect()
+            }
+        }
     }
 
     private fun emitStart() {
@@ -211,6 +282,26 @@ class LiveBoard(
         }
     }
 }
+
+private const val TAG = "LiveBoard"
+private const val WATCHDOG_MILLIS = 10_000L
+private const val CONNECT_CHECK_MILLIS = 10_000L
+// ponytail: the server pings every 30 s per its handshake today; read pingInterval from the handshake if it changes.
+private const val SILENCE_MILLIS = 40_000L
+private const val DEPARTED_MILLIS = 60_000L
+
+/**
+ * Whether a connection that says it is up has been silent past the server's 30 s ping, so it died without a word,
+ * which Socket.IO's own check can take up to 100 s to notice.
+ */
+fun isSilent(connected: Boolean, lastHeard: Long, now: Long): Boolean = connected && now - lastHeard > SILENCE_MILLIS
+
+/**
+ * The rows still to come or less than a minute past, for a board without a connection: connected, the socket
+ * decides, as a stuck vehicle can keep a past estimate and still be coming.
+ */
+fun withoutDeparted(rows: List<MHDTableData>, now: Long): List<MHDTableData> =
+    rows.filterNot { it.departureTime < now - DEPARTED_MILLIS }
 
 /**
  * Whether a board shows every departure of a platform, so a followed departure missing from it has left (iOS
