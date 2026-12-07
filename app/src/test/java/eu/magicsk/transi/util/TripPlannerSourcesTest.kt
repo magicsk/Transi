@@ -7,11 +7,13 @@ import eu.magicsk.transi.data.models.Part
 import eu.magicsk.transi.data.models.RecentTripSearch
 import eu.magicsk.transi.data.models.ServerTripAnswer
 import eu.magicsk.transi.data.models.decodeServerTrip
+import eu.magicsk.transi.data.models.hasTripExpired
 import eu.magicsk.transi.data.models.reopenedTime
 import eu.magicsk.transi.data.models.searchRunsAt
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.repository.dueRides
+import eu.magicsk.transi.timetable.OfflineTripEnd
 import eu.magicsk.transi.view_models.TripPlannerState
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -48,7 +50,7 @@ class TripPlannerSourcesTest {
         val answer = runBlocking {
             planFirstPage(
                 offlineFirst, offlineReady,
-                offline = { asked += "offline"; offlineAnswer },
+                offline = { asked += "offline"; offlineAnswer?.let { PlannerAnswer.Planned(it) } },
                 server = { asked += "server"; serverAnswer },
                 online = { asked += "online"; onlineAnswer },
             )
@@ -181,6 +183,10 @@ class TripPlannerSourcesTest {
             part("2026-12-07T17:05:00Z", "2026-12-07T17:20:00Z", "67", "Hronská", "Zochova"),
         )
         assertNull("Our server walks from the point", plannedStopName(currentLocation, listOf(walkFirst), isFrom = true))
+        assertNull(
+            "So do the offline timetables",
+            plannedStopName(currentLocation, listOf(walkFirst.copy(id = "o-2")), isFrom = true),
+        )
         assertEquals("Hronská", plannedStopName(currentLocation, listOf(journey("r-2", walkFirst.parts[1])), isFrom = true))
         assertEquals("Zochova", plannedStopName(placeStop("Eurovea", "", 48.14, 17.12), listOf(journey("i-2", walkFirst.parts[1])), isFrom = false))
         assertNull("Before any journeys", plannedStopName(currentLocation, null, isFrom = true))
@@ -263,5 +269,72 @@ class TripPlannerSourcesTest {
         assertEquals(listOf("s-walk"), dueRides(listOf(later, walkThenRide, left), now, emptyMap()).map { it.first.id })
         assertEquals(walkThenRide.parts[1], dueRides(listOf(walkThenRide), now, emptyMap()).single().second)
         assertEquals("Running 3 min late, it hasn't left", listOf("s-left"), dueRides(listOf(left), now, mapOf("s-left" to 180)).map { it.first.id })
+    }
+
+    @Test
+    fun pointEndsGoToTheOfflineTimetablesAsPoints() {
+        val here = StopGps(lon = 17.15, lat = 48.15)
+        assertEquals(
+            OfflineTripEnd.Point(48.15, 17.15, "Current location"),
+            PlannerEnd("Current location", stop(3), here).offlineEnd,
+        )
+        assertEquals(OfflineTripEnd.Named(stop(1)), PlannerEnd("Stop 1", stop(1)).offlineEnd)
+    }
+
+    @Test
+    fun aFollowedTripToAPlaceLooksForOtherConnectionsToThatPlace() {
+        val toPlace = part("2026-12-07T17:20:00Z", "2026-12-07T17:29:00Z", null, "Dunajská", "Pribinova 8", type = 64)
+            .copy(endStopGps = StopGps(lon = 17.1245, lat = 48.1405))
+        val end = journeyEndPlace(toPlace)!!
+        assertTrue(end.isPlace)
+        assertEquals(listOf("Pribinova 8", "48.1405", "17.1245"), listOf(end.name, end.lat.toString(), end.lng.toString()))
+        assertNull("A ride ends at a stop", journeyEndPlace(raptor.parts.last()))
+        assertNull("A walk without a position", journeyEndPlace(toPlace.copy(endStopGps = null)))
+
+        // Its point goes to the planners that take one, so the last walk stays.
+        val stops = listOf(stop(5, 48.141, 17.123))
+        val placeEnd = plannerEnd(end, null, stops, end.name)!!
+        assertEquals(StopGps(lon = 17.1245, lat = 48.1405), placeEnd.point)
+        assertEquals("Pribinova 8", serverTripQuery(PlannerEnd("Stop 1", stop(1)), placeEnd, Instant.EPOCH, ArrivalDeparture.DEPARTURE, 3, 15, 1)["to"])
+        assertEquals("48.140500", serverTripQuery(PlannerEnd("Stop 1", stop(1)), placeEnd, Instant.EPOCH, ArrivalDeparture.DEPARTURE, 3, 15, 1)["to_lat"])
+    }
+
+    @Test
+    fun alternativesListTheSourcesJourneysSoonestFirst() {
+        val later = journey("o-later", part("2026-12-07T18:00:00Z", "2026-12-07T18:20:00Z", "72", "A", "B"))
+        assertEquals(listOf("o-1", "o-later"), plannedJourneys(PlannerAnswer.Planned(listOf(later, offline)), ArrivalDeparture.DEPARTURE).map { it.id })
+        assertEquals(
+            listOf("i-1", "r-1"),
+            plannedJourneys(
+                PlannerAnswer.Online(true, listOf(raptor), listOf(journey("i-1", part("2026-12-07T17:01:00Z", "2026-12-07T17:21:00Z", "73", "A", "B")))),
+                ArrivalDeparture.DEPARTURE,
+            ).map { it.id },
+        )
+    }
+
+    @Test
+    fun offlinePagesMergeInTheirOrderWithoutRepeats() {
+        val first = journey("o-a", part("2026-12-07T17:00:00Z", "2026-12-07T17:40:00Z", "72", "A", "B"))
+        val again = journey("o-again", part("2026-12-07T17:00:00Z", "2026-12-07T17:40:00Z", "72", "A", "B"))
+        val leavesLaterArrivesSooner = journey("o-b", part("2026-12-07T17:10:00Z", "2026-12-07T17:30:00Z", "39", "A", "B"))
+        val nextPage = journey("o-c", part("2026-12-07T17:30:00Z", "2026-12-07T17:50:00Z", "72", "A", "B"))
+        assertEquals(
+            "Arrive-by: by arrival, so the next page lists below",
+            listOf("o-b", "o-a", "o-c"),
+            mergePlannedJourneys(listOf(leavesLaterArrivesSooner, first), listOf(again, nextPage), ArrivalDeparture.ARRIVAL).map { it.id },
+        )
+        assertEquals(
+            listOf("o-a", "o-b", "o-c"),
+            mergePlannedJourneys(listOf(first, leavesLaterArrivesSooner), listOf(nextPage, again), ArrivalDeparture.DEPARTURE).map { it.id },
+        )
+    }
+
+    @Test
+    fun journeysThatExpiredWhileTheAppRanAreSearchedAgain() {
+        val saved = Instant.parse("2026-12-07T08:00:00Z")
+        assertFalse(hasTripExpired(saved, 24, saved.plusSeconds(23 * 3600)))
+        assertTrue(hasTripExpired(saved, 24, saved.plusSeconds(24 * 3600)))
+        assertFalse("Forever", hasTripExpired(saved, -1, saved.plusSeconds(1000 * 3600)))
+        assertFalse("Until the app restarts", hasTripExpired(saved, 0, saved.plusSeconds(1000 * 3600)))
     }
 }
