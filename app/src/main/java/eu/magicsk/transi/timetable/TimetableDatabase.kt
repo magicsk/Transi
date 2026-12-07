@@ -105,6 +105,17 @@ class TimetableDatabase @Inject constructor(
         serially { if (enabled) openAndUpdate() else close() }
     }
 
+    /**
+     * The offline trip planner needs the timetable database: turning it on turns offline timetables on (and downloads them).
+     * Returns true when offline timetables were off.
+     */
+    @MainThread
+    fun enableForTripPlanner(): Boolean {
+        if (isOfflineEnabled) return false
+        setOfflineEnabled(true)
+        return true
+    }
+
     /** Closes and removes the databases, download leftovers and installed versions; turns offline timetables off. */
     @MainThread
     fun delete() {

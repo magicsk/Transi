@@ -156,7 +156,10 @@ class MainActivity : AppCompatActivity() {
         if (!prefs.contains(Prefs.CHANGELOG_VERSION) && !prefs.contains(Prefs.STOPS_VERSION)) {
             prefs.edit { putString(Prefs.CHANGELOG_VERSION, versionName) }
         }
+        // The offline question comes first; the update dialog and What's New wait for a later launch instead of stacking on it.
+        val offlineOnboardingShown = OfflineOnboardingSheet.showIfNeeded(this, savedInstanceState == null)
         releaseInfoViewModel.releaseInfo.observe(this) { releaseInfo ->
+            if (offlineOnboardingShown) return@observe
             val version = releaseInfo?.tag_name?.removePrefix("v")
             val apk = releaseInfo?.assets?.firstOrNull { it.name?.endsWith(".apk", ignoreCase = true) == true }
             val downloadUrl = apk?.browser_download_url

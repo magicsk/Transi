@@ -57,6 +57,8 @@ object Prefs {
     const val TRIP_SAVE_DURATION_DEFAULT = -1
     /** Boolean, default false: plan the first page of trips with the offline timetables once they are downloaded. */
     const val OFFLINE_TRIP_PLANNER = "offline_trip_planner"
+    /** Boolean, default false: the first-launch offline setup sheet was shown, or skipped because offline was already on. */
+    const val OFFLINE_ONBOARDING_DONE = "offline_onboarding_done"
     /** JSON list of [eu.magicsk.transi.data.models.RecentTripSearch], newest first. */
     const val TRIP_RECENT_SEARCHES = "trip_recent_searches"
     /** cacheID of the search whose trips were cached last. */
