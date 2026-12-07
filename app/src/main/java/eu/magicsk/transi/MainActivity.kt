@@ -6,7 +6,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
@@ -16,7 +15,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.location.LocationListenerCompat
 import androidx.core.location.LocationManagerCompat
+import androidx.core.location.LocationRequestCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -64,16 +66,14 @@ class MainActivity : AppCompatActivity() {
     // Until the first permission prompt is answered the table neither follows the location nor falls back to the default stop.
     private var locationPermissionPending = false
 
-    // Implements every callback: before API 30 the framework calls them and they have no default bodies.
-    private val locationListener = object : LocationListener {
+    // LocationListenerCompat gives the callbacks it leaves out the bodies that the framework needs before API 30.
+    private val locationListener = object : LocationListenerCompat {
         override fun onLocationChanged(location: Location) {
             mainViewModel.setActualLocation(location)
         }
 
         override fun onProviderDisabled(provider: String) = updateLocation()
         override fun onProviderEnabled(provider: String) = updateLocation()
-        @Deprecated("Deprecated in Java")
-        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
     }
 
     private val locationProvider
@@ -85,8 +85,16 @@ class MainActivity : AppCompatActivity() {
         val granted = hasLocationPermission()
         mainViewModel.setLocationAvailable(granted && LocationManagerCompat.isLocationEnabled(locationManager))
         if (!granted || locationProvider !in locationManager.allProviders) return
-        locationManager.getLastKnownLocation(locationProvider)?.let { mainViewModel.setActualLocation(it) }
-        locationManager.requestLocationUpdates(locationProvider, 0L, 50f, locationListener)
+        // The freshest fix any provider still has, so the nearest stop shows before the first update.
+        locationManager.getProviders(true).mapNotNull { locationManager.getLastKnownLocation(it) }.maxByOrNull { it.elapsedRealtimeNanos }
+            ?.let { mainViewModel.setActualLocation(it) }
+        // High accuracy, like iOS kCLLocationAccuracyBest: a balanced fused request never turns on GPS, so phones with
+        // Wi-Fi and cell location (Google Location Accuracy) off, emulators and mock GPS apps never got a fix.
+        val request = LocationRequestCompat.Builder(LOCATION_INTERVAL_MS)
+            .setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY)
+            .setMinUpdateDistanceMeters(50f)
+            .build()
+        LocationManagerCompat.requestLocationUpdates(locationManager, locationProvider, request, ContextCompat.getMainExecutor(this), locationListener)
     }
 
     override fun onStart() {
@@ -100,7 +108,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        locationManager.removeUpdates(locationListener)
+        LocationManagerCompat.removeUpdates(locationManager, locationListener)
     }
 
     private fun createChannel(channelId: String, channelName: String, description: String) {
@@ -286,5 +294,6 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val UNABLE_TO_NAVIGATE = "unableToNavigate"
+        const val LOCATION_INTERVAL_MS = 5_000L
     }
 }
