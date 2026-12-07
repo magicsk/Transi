@@ -65,6 +65,14 @@ fun canRestoreTrip(savedAt: Instant?, saveDurationHours: Int, now: Instant) =
         (saveDurationHours > 0 && savedAt != null &&
             Duration.between(savedAt, now) < Duration.ofHours(saveDurationHours.toLong()))
 
+/**
+ * Whether trips saved at [savedAt] are out of date while the app keeps running: saved [saveDurationHours] ago or longer.
+ * -1 (forever) and 0 (until the app restarts) keep them.
+ */
+fun hasTripExpired(savedAt: Instant?, saveDurationHours: Int, now: Instant) =
+    saveDurationHours > 0 &&
+        (savedAt == null || Duration.between(savedAt, now) >= Duration.ofHours(saveDurationHours.toLong()))
+
 /** The searches as restored on launch: trips saved longer ago than [saveDurationHours] are dropped. */
 fun List<RecentTripSearch>.restorable(saveDurationHours: Int, now: Instant) =
     map { if (canRestoreTrip(it.tripSavedAt, saveDurationHours, now)) it else it.copy(trip = null) }

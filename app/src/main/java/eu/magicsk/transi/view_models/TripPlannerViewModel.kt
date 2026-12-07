@@ -18,6 +18,7 @@ import eu.magicsk.transi.data.models.RecentTripSearch
 import eu.magicsk.transi.data.models.decodeRecentSearches
 import eu.magicsk.transi.data.models.encodeRecentSearches
 import eu.magicsk.transi.data.models.remember
+import eu.magicsk.transi.data.models.hasTripExpired
 import eu.magicsk.transi.data.models.reopenedTime
 import eu.magicsk.transi.data.models.restorable
 import eu.magicsk.transi.data.models.searchRunsAt
@@ -227,7 +228,9 @@ class TripPlannerViewModel @Inject constructor(
     /** A recent search with its cached journeys, or searched again. */
     fun showRecentSearch(id: String) {
         val search = current.recents.firstOrNull { it.id == id } ?: return
-        open(search, search.trip)
+        // Journeys that expired since the recents loaded are searched again, also while the app kept running.
+        val saveDuration = prefs.intPref(Prefs.TRIP_SAVE_DURATION, Prefs.TRIP_SAVE_DURATION_DEFAULT)
+        open(search, search.trip.takeUnless { hasTripExpired(search.tripSavedAt, saveDuration, Instant.now()) })
     }
 
     /** Infinite scroll: the last journey of a source on screen loads that source's next page. */
