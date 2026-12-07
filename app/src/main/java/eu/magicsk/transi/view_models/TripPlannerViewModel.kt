@@ -18,7 +18,9 @@ import eu.magicsk.transi.data.models.RecentTripSearch
 import eu.magicsk.transi.data.models.decodeRecentSearches
 import eu.magicsk.transi.data.models.encodeRecentSearches
 import eu.magicsk.transi.data.models.remember
+import eu.magicsk.transi.data.models.reopenedTime
 import eu.magicsk.transi.data.models.restorable
+import eu.magicsk.transi.data.models.searchRunsAt
 import eu.magicsk.transi.data.models.searchId
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.repository.DataRepository
@@ -112,6 +114,9 @@ class TripPlannerViewModel @Inject constructor(
     private var recentsLoaded = false
     private var persistJob: Job? = null
 
+    /** A reopened "Now" search shown at its old time: its next search runs from now. */
+    private var restoredNowSearch = false
+
     /** A search waiting for the stops list, the location or a stop; true when it goes into the recents. */
     private var pendingSearch: Boolean? = null
     /** Bumped by every change of criteria and every search; answers to an older one are dropped. */
@@ -143,6 +148,7 @@ class TripPlannerViewModel @Inject constructor(
 
     /** The New trip page: from where new trips start, to nowhere yet, leaving now. */
     fun startNewTrip() {
+        restoredNowSearch = false
         generation++
         pagingSources.clear()
         pendingSearch = null
@@ -213,11 +219,13 @@ class TripPlannerViewModel @Inject constructor(
     }
 
     fun setDate(value: Instant) {
+        restoredNowSearch = false
         setState { copy(date = value, customDate = true) }
         requestSearch()
     }
 
     fun resetDateToNow() {
+        restoredNowSearch = false
         setState { copy(date = Instant.now(), customDate = false) }
         requestSearch()
     }
@@ -270,7 +278,9 @@ class TripPlannerViewModel @Inject constructor(
     private fun search(record: Boolean) {
         var next = current
         if (record) {
-            if (!next.customDate) next = next.copy(date = Instant.now())
+            val (date, customDate) = searchRunsAt(next.date, next.customDate, restoredNowSearch, Instant.now())
+            restoredNowSearch = false
+            next = next.copy(date = date, customDate = customDate)
             val criteria = next.criteria ?: return
             next = next.copy(recents = next.recents.remember(criteria))
         }
@@ -282,8 +292,10 @@ class TripPlannerViewModel @Inject constructor(
         fetch(FetchSource.INITIAL)
     }
 
-    /** A search with its searched time, also one that ran "now". */
+    /** A search with its searched time, also one that ran "now" while it has its journeys. */
     private fun open(search: RecentTripSearch, trip: List<Journey>?) {
+        val time = search.reopenedTime(trip != null, Instant.now())
+        restoredNowSearch = time.restoredNow
         generation++
         pagingSources.clear()
         paging = pagingDatesFor(trip.orEmpty(), search.arrivalDepartureDate, search.arrivalDeparture)
@@ -292,8 +304,8 @@ class TripPlannerViewModel @Inject constructor(
                 from = search.from,
                 to = search.to,
                 arrivalDeparture = search.arrivalDeparture,
-                date = search.arrivalDepartureDate,
-                customDate = true,
+                date = time.date,
+                customDate = time.customDate,
                 journeys = trip,
                 loading = false,
                 loadingMore = false,

@@ -37,6 +37,24 @@ data class RecentTripSearch(
 
 fun searchId(from: Stop?, to: Stop?) = "${from?.id}:${to?.id}"
 
+/** A reopened search's time: [date], whether it is [customDate], and [restoredNow] for a "Now" search shown at its old time. */
+data class ReopenedTime(val date: Instant, val customDate: Boolean, val restoredNow: Boolean)
+
+/**
+ * The time a recent search reopens at (iOS showRecentSearch): the one it was searched for, with its journeys. A "Now"
+ * search whose journeys expired has nothing to show a past time for, so it plans from [now] again.
+ */
+fun RecentTripSearch.reopenedTime(hasJourneys: Boolean, now: Instant) =
+    if (arrivalDepartureCustomDate || hasJourneys) ReopenedTime(arrivalDepartureDate, true, !arrivalDepartureCustomDate)
+    else ReopenedTime(now, false, false)
+
+/**
+ * When a search runs, and whether at a custom time: its [date] when [customDate], else [now]. A reopened "Now" search,
+ * shown at its old time ([restoredNow]), runs from now (iOS restoredNowSearch).
+ */
+fun searchRunsAt(date: Instant, customDate: Boolean, restoredNow: Boolean, now: Instant): Pair<Instant, Boolean> =
+    if (customDate && !restoredNow) date to true else now to false
+
 /** [search] first, without an older search between the same stops, at most [RECENT_SEARCH_LIMIT]. */
 fun List<RecentTripSearch>.remember(search: RecentTripSearch) =
     (listOf(search) + filter { it.id != search.id }).take(RECENT_SEARCH_LIMIT)
