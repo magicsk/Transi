@@ -132,10 +132,14 @@ class MHDTableAdapter(
             val (delayRes, delayMinutes) = delayText(item.delay, item.type)
             MHDTableListDelayText.text = context.getString(delayRes, delayMinutes)
 
-            if (vehicle != null && isExpanded) {
+            // iOS VehicleImage: img 0 means the feed has no picture, and imhd.sk would send a generic bus outline.
+            if (vehicle != null && isExpanded && vehicle.img > 0) {
                 val folder = if (vehicle.imgt == 0) "vm" else "vs"
+                // imhd.sk ignores the slug after the id; naming the series, as iOS does, keeps one cached copy per series
+                // rather than one per vehicle.
+                val name = "$folder-${vehicle.img.toString().padStart(4, '0')}"
                 Glide.with(MHDTableListVehicleImg)
-                    .load("https://imhd.sk/ba/media/$folder/${vehicle.img.toString().padStart(8, '0')}/${item.busID.drop(2)}")
+                    .load("https://imhd.sk/ba/media/$folder/${vehicle.img.toString().padStart(8, '0')}/$name")
                     .into(MHDTableListVehicleImg)
                 MHDTableListVehicleImg.isVisible = true
             } else {
