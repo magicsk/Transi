@@ -45,14 +45,38 @@
                 tools:text="11 Oct 2026" />
         </LinearLayout>
 
-        <!-- iOS segmented direction picker. -->
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/TimetableDirections"
+        <!-- iOS direction picker: segmented while every name fits on one line, else a menu whose label wraps. The
+             segments stay laid out (invisible) so the fit is checked again whenever the width changes. -->
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            app:selectionRequired="true"
-            app:singleSelection="true" />
+            android:layout_marginTop="8dp">
+
+            <com.google.android.material.button.MaterialButtonToggleGroup
+                android:id="@+id/TimetableDirections"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:selectionRequired="true"
+                app:singleSelection="true" />
+
+            <!-- A fixed radius, not the capsule: a capsule around a name wrapped at large text sizes clips it. -->
+            <Button
+                android:id="@+id/TimetableDirectionMenu"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="start|center_vertical"
+                android:textAlignment="viewStart"
+                android:textAppearance="?attr/textAppearanceBodyLarge"
+                android:textColor="?attr/colorOnSurface"
+                android:visibility="gone"
+                app:cornerRadius="24dp"
+                app:icon="@drawable/ic_expand_more"
+                app:iconGravity="end"
+                app:iconTint="?attr/colorOnSurfaceVariant"
+                tools:text="Jána Jonáša, VW1 · Pri Sandbergu"
+                tools:visibility="visible" />
+        </FrameLayout>
 
         <LinearLayout
             android:layout_width="match_parent"

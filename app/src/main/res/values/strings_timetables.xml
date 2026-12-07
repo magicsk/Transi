@@ -5,6 +5,7 @@
     <string name="timetable_directions_error">Failed to fetch timetable directions</string>
     <string name="timetable_error_message">Check your internet connection or try again later.</string>
     <string name="timetable_retry">Retry</string>
+    <string name="timetable_direction_description">Direction %1$s. Change direction</string>
     <string name="timetable_no_timetable">No timetable found for selected date.</string>
     <string name="timetable_line_description">Line %1$s</string>
     <string name="timetable_date_description">Timetable date %1$s. Change date</string>

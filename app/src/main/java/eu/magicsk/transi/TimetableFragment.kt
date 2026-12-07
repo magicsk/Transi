@@ -4,8 +4,13 @@ import android.os.Build
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.ListView
 import androidx.annotation.StringRes
+import androidx.appcompat.widget.ListPopupWindow
+import androidx.core.view.children
+import androidx.core.view.isNotEmpty
 import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
@@ -53,6 +58,7 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
     private var binding: FragmentTimetableBinding? = null
     private var adapter: TimetableAdapter? = null
     private var job: Job? = null
+    private var directionMenu: ListPopupWindow? = null
 
     private var date: LocalDate = LocalDate.now(BRATISLAVA)
     private var directions: List<TimetableDirection>? = null
@@ -96,13 +102,14 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
         binding.TimetableStops.adapter = adapter
         binding.TimetableDateButton.setOnClickListener { pickDate() }
         binding.TimetableDirections.addOnButtonCheckedListener { group, checkedId, isChecked ->
-            val index = group.indexOfChild(group.findViewById(checkedId))
-            if (isChecked && index != directionIndex) {
-                directionIndex = index
-                tripIndex = NEXT_TRIP
-                load { fetchDepartures() }
-            }
+            if (isChecked) selectDirection(group.indexOfChild(group.findViewById(checkedId)))
         }
+        // Width, font size and names all decide whether the segments fit; a layout pass follows every change.
+        binding.TimetableDirections.addOnLayoutChangeListener { group, _, _, _, _, _, _, _, _ ->
+            // Not during the layout pass itself.
+            group.post { showDirectionsFitting() }
+        }
+        binding.TimetableDirectionMenu.setOnClickListener(::showDirectionMenu)
         binding.TimetableTripSlider.addOnChangeListener { slider, value, fromUser ->
             if (fromUser) {
                 slider.performHapticFeedback(TRIP_HAPTIC)
@@ -125,6 +132,8 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        directionMenu?.dismiss()
+        directionMenu = null
         // The view's coroutine scope is cancelled with it; anything it did not finish is loaded again.
         loading = false
         binding = null
@@ -197,6 +206,9 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
             }
         }
         group.getChildAt(directionIndex)?.let { if (group.checkedButtonId != it.id) group.check(it.id) }
+        val name = directions.getOrNull(directionIndex)?.direction
+        binding.TimetableDirectionMenu.text = name
+        binding.TimetableDirectionMenu.contentDescription = name?.let { getString(R.string.timetable_direction_description, it) }
 
         val departures = departures.orEmpty()
         val last = (departures.size - 1).coerceAtLeast(0)
@@ -217,6 +229,48 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
         adapter?.submitList(stops.map { it to formatServiceTime(it.departure) })
         binding.TimetableTripMinus.isEnabled = tripIndex > 0
         binding.TimetableTripPlus.isEnabled = tripIndex < departures.size - 1
+    }
+
+    private fun selectDirection(index: Int) {
+        if (index == directionIndex || index < 0) return
+        directionIndex = index
+        tripIndex = NEXT_TRIP
+        load { fetchDepartures() }
+    }
+
+    /**
+     * iOS ViewThatFits: the segments while every direction's name fits on one line in its segment, else the menu, whose
+     * label wraps to show a branch's whole name ("Jána Jonáša, VW1 · Pri Sandbergu").
+     */
+    private fun showDirectionsFitting() {
+        val binding = binding ?: return
+        val group = binding.TimetableDirections
+        if (group.width == 0) return
+        val fits = group.children.all { button ->
+            button as Button
+            button.paint.measureText(button.text.toString()) <= button.width - button.totalPaddingLeft - button.totalPaddingRight
+        }
+        group.visibility = if (fits) View.VISIBLE else View.INVISIBLE
+        binding.TimetableDirectionMenu.isVisible = !fits && group.isNotEmpty()
+    }
+
+    private fun showDirectionMenu(anchor: View) {
+        val names = directions?.map { it.direction } ?: return
+        directionMenu?.dismiss()
+        directionMenu = ListPopupWindow(requireContext()).apply {
+            anchorView = anchor
+            width = anchor.width
+            isModal = true
+            setAdapter(ArrayAdapter(requireContext(), R.layout.timetable_direction_item, names))
+            setOnItemClickListener { _, _, position, _ ->
+                dismiss()
+                selectDirection(position)
+            }
+            setOnDismissListener { directionMenu = null }
+            show()
+            listView?.choiceMode = ListView.CHOICE_MODE_SINGLE
+            listView?.setItemChecked(directionIndex, true)
+        }
     }
 
     private fun selectTrip(index: Int) {

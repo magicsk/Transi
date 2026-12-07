@@ -293,10 +293,29 @@ class TimetableDatabase @Inject constructor(
     }
 
     /**
-     * Directions across every route sharing the short name: by direction_id with its most common headsign,
-     * or, when no trip has a direction_id, one per headsign with the synthetic id -(rank by trip count).
+     * Directions across every route sharing the short name. Newer databases split every line by the order of its stops
+     * and name each direction after its branches (`line_directions`, iOS e55d16d). Older ones go by direction_id with
+     * its most common headsign (the feeds' ids mix both ways on trains), or, when no trip has a direction_id, one per
+     * headsign with the synthetic id -(rank by trip count).
      */
     suspend fun queryDirections(shortName: String): List<TimetableDirection>? = read { db ->
+        val hasLineDirections = db.select(
+            "SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = 'line_directions'"
+        ).use { it.moveToFirst() }
+        if (hasLineDirections) {
+            return@read db.select(
+                "SELECT direction_id, name FROM line_directions WHERE route_short_name = ? ORDER BY direction_id",
+                shortName,
+            ).use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        val id = c.int("direction_id") ?: continue
+                        val name = c.string("name") ?: continue
+                        add(TimetableDirection(id, name))
+                    }
+                }
+            }
+        }
         var hasRealDirectionIds = false
         val rows = mutableListOf<Triple<Int?, String, Int>>()
         for (route in db.routeVariants(shortName)) {

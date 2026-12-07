@@ -39,6 +39,8 @@ class TimetableDetailFragment : Fragment(R.layout.fragment_timetable_detail) {
         customizeLineText(binding.TimetableDetailLine, shortName, requireContext(), resources)
         binding.TimetableDetailLine.contentDescription = getString(R.string.timetable_line_description, shortName)
         binding.TimetableDetailDirection.text = args.getString(ARG_DIRECTION_NAME)
+        // iOS: two lines for a branch's whole name, as many as it takes at the largest text sizes.
+        if (resources.configuration.fontScale >= 1.3f) binding.TimetableDetailDirection.maxLines = Int.MAX_VALUE
         binding.TimetableDetailStop.text = args.getString(ARG_STATION_NAME)
         load(binding, args)
     }
