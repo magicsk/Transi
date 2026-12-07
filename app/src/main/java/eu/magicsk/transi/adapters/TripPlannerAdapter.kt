@@ -22,6 +22,9 @@ import eu.magicsk.transi.TripDetailActivity
 import eu.magicsk.transi.data.models.BRATISLAVA
 import eu.magicsk.transi.data.models.Journey
 import eu.magicsk.transi.data.models.Part
+import eu.magicsk.transi.data.models.delayColor
+import eu.magicsk.transi.data.models.delayMinutes
+import eu.magicsk.transi.data.models.delayText
 import eu.magicsk.transi.data.models.minutesBetween
 import eu.magicsk.transi.databinding.TripPlannerListBinding
 import eu.magicsk.transi.databinding.TripPlannerListStepTransitBinding
@@ -83,6 +86,14 @@ class TripPlannerPagerAdapter(
     var pages: List<TripPlannerPage> = emptyList()
         private set
 
+    /** The current page's live delays of the first vehicles, seconds by journey id, null while unknown. */
+    var delays: Map<String, Int?> = emptyMap()
+        set(value) {
+            field = value
+            val current = pages.indexOfFirst { it.isCurrent }
+            if (current >= 0) notifyItemChanged(current, REBIND)
+        }
+
     fun submit(newPages: List<TripPlannerPage>) {
         val oldPages = pages
         pages = newPages
@@ -119,7 +130,10 @@ class TripPlannerPagerAdapter(
         val page = pages[position]
         val binding = holder.binding
         holder.journeys.onJourneyBound = if (page.isCurrent) onJourneyBound else null
-        val rows: List<TripPlannerRow> = page.journeys.orEmpty().map { TripPlannerRow.JourneyRow(it) } +
+        val rows: List<TripPlannerRow> = page.journeys.orEmpty().map { journey ->
+            val followed = page.isCurrent && journey.id in delays
+            TripPlannerRow.JourneyRow(journey, followed, if (followed) delays[journey.id] else null)
+        } +
             if (page.loadingMore) listOf(TripPlannerRow.LoadingMore) else emptyList()
         // New results start at the top; a recent's cached ones that became current page on as if just shown.
         val results = "${page.searchId}:${page.generation}"
@@ -161,7 +175,8 @@ class TripPlannerPagerAdapter(
 }
 
 sealed interface TripPlannerRow {
-    data class JourneyRow(val journey: Journey) : TripPlannerRow
+    /** [followsDelay]: the first ride shows its vehicle's live delay, [delay] seconds once known. */
+    data class JourneyRow(val journey: Journey, val followsDelay: Boolean = false, val delay: Int? = null) : TripPlannerRow
     data object LoadingMore : TripPlannerRow
 }
 
@@ -184,12 +199,14 @@ class TripPlannerAdapter : ListAdapter<TripPlannerRow, RecyclerView.ViewHolder>(
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-        val journey = (getItem(position) as? TripPlannerRow.JourneyRow)?.journey ?: return
-        if (holder is JourneyHolder) bind(holder.binding, journey)
-        onJourneyBound?.invoke(journey)
+        val row = getItem(position) as? TripPlannerRow.JourneyRow ?: return
+        if (holder is JourneyHolder) bind(holder.binding, row)
+        onJourneyBound?.invoke(row.journey)
     }
 
-    private fun bind(binding: TripPlannerListBinding, journey: Journey) {
+    private fun bind(binding: TripPlannerListBinding, row: TripPlannerRow.JourneyRow) {
+        val journey = row.journey
+        val firstRide = journey.parts.indexOfFirst { !it.isWalk }
         val context = binding.root.context
         binding.TripPlannerJourneyHeader.text = journeyHeader(context, journey)
         val parts = binding.TripPlannerJourneyParts
@@ -198,7 +215,7 @@ class TripPlannerAdapter : ListAdapter<TripPlannerRow, RecyclerView.ViewHolder>(
         journey.parts.forEachIndexed { index, part ->
             parts.addView(
                 if (part.isWalk) walkRow(inflater, parts, part, last = index == journey.parts.lastIndex)
-                else transitRow(inflater, parts, part)
+                else transitRow(inflater, parts, part, showsDelay = index == firstRide && row.followsDelay, row.delay)
             )
         }
 
@@ -224,9 +241,24 @@ class TripPlannerAdapter : ListAdapter<TripPlannerRow, RecyclerView.ViewHolder>(
         return row.root
     }
 
-    private fun transitRow(inflater: LayoutInflater, parent: ViewGroup, part: Part): View {
+    private fun transitRow(inflater: LayoutInflater, parent: ViewGroup, part: Part, showsDelay: Boolean, delay: Int?): View {
         val row = TripPlannerListStepTransitBinding.inflate(inflater, parent, false)
         val context = parent.context
+        row.TripPlannerListStepDelay.visibility = when {
+            !showsDelay -> View.GONE
+            delay == null -> View.INVISIBLE
+            else -> View.VISIBLE
+        }
+        if (delay != null) {
+            // Worded and colored as on the board.
+            val minutes = delayMinutes(delay)
+            val (text, value) = delayText(minutes, "online")
+            row.TripPlannerListStepDelay.text = context.getString(text, value)
+            row.TripPlannerListStepDelay.setTextColor(ContextCompat.getColor(context, delayColor(minutes, "online")))
+        } else {
+            // Its widest wording, so the headsign doesn't move once the delay is known.
+            row.TripPlannerListStepDelay.text = context.getString(R.string.delay, "10")
+        }
         val error = context.getString(R.string.error)
         val line = part.routeShortName ?: error
         customizeLineText(row.TripPlannerListStepLineNum, line, context, context.resources)

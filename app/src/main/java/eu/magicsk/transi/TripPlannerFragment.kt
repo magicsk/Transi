@@ -39,7 +39,10 @@ import eu.magicsk.transi.data.models.Journey
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.Stops
 import eu.magicsk.transi.databinding.FragmentTripPlannerBinding
+import eu.magicsk.transi.repository.DataRepository
 import eu.magicsk.transi.repository.FollowedTrips
+import eu.magicsk.transi.repository.IdsbkSession
+import eu.magicsk.transi.repository.JourneyDelays
 import eu.magicsk.transi.repository.ScheduledTrips
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.util.isActualLocation
@@ -55,6 +58,7 @@ import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -64,6 +68,12 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
 
     @Inject
     lateinit var scheduledTrips: ScheduledTrips
+
+    @Inject
+    lateinit var repository: DataRepository
+
+    @Inject
+    lateinit var idsbk: IdsbkSession
 
     private val viewModel: TripPlannerViewModel by activityViewModels()
     private val mainViewModel: MainViewModel by activityViewModels()
@@ -100,15 +110,41 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
             }
         })
 
+        // The current search's first vehicles' live delays, while the planner is on screen.
+        val delays = JourneyDelays(repository, idsbk, viewLifecycleOwner.lifecycleScope) { pagerAdapter.delays = it }
+        var followsDelays = false
+        fun followDelays() {
+            if (followsDelays) delays.follow(viewModel.state.value?.journeys.orEmpty(), stopList)
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                followsDelays = true
+                try {
+                    followDelays()
+                    while (true) {
+                        delay(DELAYS_REFRESH_MS)
+                        delays.update()
+                    }
+                } finally {
+                    followsDelays = false
+                    delays.close()
+                }
+            }
+        }
+
         // The stops and location reach the planner before its state is drawn.
         mainViewModel.stopList.observe(viewLifecycleOwner) { stops ->
             stopList = stops
             viewModel.setStops(stops)
+            followDelays()
         }
         mainViewModel.actualLocation.observe(viewLifecycleOwner) {
             viewModel.onLocationAvailable(StopGps(lon = it.longitude, lat = it.latitude))
         }
-        viewModel.state.observe(viewLifecycleOwner) { render(binding, pagerAdapter, it) }
+        viewModel.state.observe(viewLifecycleOwner) {
+            render(binding, pagerAdapter, it)
+            followDelays()
+        }
         binding.TripPlannerCurrentTrip.setOnClickListener {
             currentTrip?.let { startActivity(TripDetailActivity.intent(requireContext(), it)) }
         }
@@ -354,6 +390,7 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
 
     private companion object {
         const val TYPE_AHEAD = "tripTypeAhead"
+        const val DELAYS_REFRESH_MS = 60_000L
         // The type-ahead finds its field by these.
         const val ORIGIN_FROM = "editTextFrom"
         const val ORIGIN_TO = "editTextTo"

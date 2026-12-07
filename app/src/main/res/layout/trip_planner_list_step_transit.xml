@@ -52,9 +52,23 @@
         android:scrollHorizontally="true"
         android:singleLine="true"
         android:textSize="18sp"
-        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintEnd_toStartOf="@id/TripPlannerListStepDelay"
         app:layout_constraintStart_toEndOf="@id/TripPlannerListStepLineNumLayout"
         app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- The first vehicle's live delay; invisible while unknown, so it keeps its place. -->
+    <TextView
+        android:id="@+id/TripPlannerListStepDelay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:fontFamily="@font/roboto_medium"
+        android:singleLine="true"
+        android:textSize="14sp"
+        android:visibility="gone"
+        app:layout_constraintBaseline_toBaselineOf="@id/TripPlannerListStepHeadsign"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toEndOf="@id/TripPlannerListStepHeadsign" />
 
     <TextView
         android:id="@+id/TripPlannerListStepDepartureTime"
