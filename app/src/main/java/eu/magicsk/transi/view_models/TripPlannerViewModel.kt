@@ -230,6 +230,9 @@ class TripPlannerViewModel @Inject constructor(
         requestSearch()
     }
 
+    /** The current search once more, as a new one: a "Now" search from now. */
+    fun searchAgain() = requestSearch()
+
     /** A recent search with its cached journeys, or searched again. */
     fun showRecentSearch(id: String) {
         val search = current.recents.firstOrNull { it.id == id } ?: return

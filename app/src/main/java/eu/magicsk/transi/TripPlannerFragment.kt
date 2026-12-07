@@ -77,7 +77,10 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         val binding = FragmentTripPlannerBinding.bind(view)
         // Both callbacks come during a layout or scroll, when the pages must not change yet.
         val pager = binding.TripPlannerPager
-        val pagerAdapter = TripPlannerPagerAdapter { journey -> pager.post { viewModel.loadMoreIfNeeded(journey) } }
+        val pagerAdapter = TripPlannerPagerAdapter(
+            onJourneyBound = { journey -> pager.post { viewModel.loadMoreIfNeeded(journey) } },
+            onSearch = viewModel::searchAgain,
+        )
         pager.adapter = pagerAdapter
         binding.TripPlannerSettingsBtn.setOnClickListener {
             startActivity(Intent(requireContext(), SettingsActivity::class.java))

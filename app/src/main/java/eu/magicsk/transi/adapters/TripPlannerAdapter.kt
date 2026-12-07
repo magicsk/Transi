@@ -72,9 +72,13 @@ fun tripPlannerPages(state: TripPlannerState): List<TripPlannerPage> {
     return recentPages + current + newTrip
 }
 
-/** The results pager, one page per recent search. [onJourneyBound] drives the current page's infinite scroll. */
+/**
+ * The results pager, one page per recent search and the New trip page. [onJourneyBound] drives the current page's
+ * infinite scroll; [onSearch] searches again where a search found nothing.
+ */
 class TripPlannerPagerAdapter(
     private val onJourneyBound: (Journey) -> Unit,
+    private val onSearch: () -> Unit,
 ) : RecyclerView.Adapter<TripPlannerPagerAdapter.PageHolder>() {
     var pages: List<TripPlannerPage> = emptyList()
         private set
@@ -144,6 +148,9 @@ class TripPlannerPagerAdapter(
         }
         binding.TripPlannerStatusMessage.isVisible = message != null
         message?.let(binding.TripPlannerStatusMessage::setText)
+        // Another try, at another time or once back online; without a fix there is nothing to search from.
+        binding.TripPlannerStatusSearch.isVisible = !page.isNewTrip && page.error != TripPlannerError.NO_LOCATION
+        binding.TripPlannerStatusSearch.setOnClickListener { onSearch() }
         binding.TripPlannerLoading.isVisible = page.loading
     }
 

@@ -9,9 +9,10 @@
     <string name="trip_planner_mode">Departure or arrival</string>
     <string name="trip_planner_set_departure">Set to time of departure.</string>
     <string name="trip_planner_set_arrival">Set to time of arrival.</string>
-    <string name="trip_planner_empty">Plan your first trip.</string>
+    <string name="trip_planner_empty">No connections to show.</string>
+    <string name="trip_planner_search">Search</string>
     <string name="trip_planner_no_routes">No routes found</string>
-    <string name="trip_planner_no_routes_message">In the next 2 hours there are no routes available. Try a different time or another type of transport.</string>
+    <string name="trip_planner_no_routes_message">No connections were found around this time. Try a different time.</string>
     <string name="trip_planner_journey_header">%1$s | %2$d min | %3$s</string>
     <string name="trip_planner_day_time">%1$s %2$s</string>
     <plurals name="trip_planner_zones">
