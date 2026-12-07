@@ -2,6 +2,7 @@ package eu.magicsk.transi.util
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import eu.magicsk.transi.data.models.SeasonPass
 
 /** The app's settings file (covered by the backup rules) and every key stored in it. */
@@ -58,6 +59,8 @@ object Prefs {
     /** Hours to keep cached trips: -1 forever, 0 until the app restarts. */
     const val TRIP_SAVE_DURATION = "trip_save_duration"
     const val TRIP_SAVE_DURATION_DEFAULT = 24
+    /** Boolean: the "-1" (forever) that the Settings screen stored as the old default became [TRIP_SAVE_DURATION_DEFAULT]. */
+    const val TRIP_SAVE_DURATION_MIGRATED = "trip_save_duration_migrated"
     /**
      * Where a new trip starts: the id of a favorite stop as a ListPreference string, or [TRIP_NEW_TRIP_ORIGIN_LOCATION]
      * for the current location, also once that stop is no longer a favorite. Read with [intPref].
@@ -87,6 +90,19 @@ object Prefs {
     const val PASS_BANK_CARD = "pass_bank_card"
 
     fun get(context: Context): SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    /**
+     * Saved trips were kept forever by default, and opening Settings stored that default, so a stored "-1" can't be told
+     * from a choice; once, it becomes the new default of a day.
+     * ponytail: also resets riders who picked Forever on purpose; they can pick it again in Settings.
+     */
+    fun migrateTripSaveDuration(prefs: SharedPreferences) {
+        if (prefs.getBoolean(TRIP_SAVE_DURATION_MIGRATED, false)) return
+        prefs.edit {
+            if (prefs.intPref(TRIP_SAVE_DURATION, TRIP_SAVE_DURATION_DEFAULT) == -1) remove(TRIP_SAVE_DURATION)
+            putBoolean(TRIP_SAVE_DURATION_MIGRATED, true)
+        }
+    }
 }
 
 /** "My pass" from the settings; null without one. */

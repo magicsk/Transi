@@ -153,6 +153,7 @@ class MainActivity : AppCompatActivity() {
         val versionName = BuildConfig.VERSION_NAME
         // A fresh install has no update to describe; checked before MainViewModel can cache a stops version.
         val prefs = Prefs.get(this)
+        Prefs.migrateTripSaveDuration(prefs)
         if (!prefs.contains(Prefs.CHANGELOG_VERSION) && !prefs.contains(Prefs.STOPS_VERSION)) {
             prefs.edit { putString(Prefs.CHANGELOG_VERSION, versionName) }
         }
