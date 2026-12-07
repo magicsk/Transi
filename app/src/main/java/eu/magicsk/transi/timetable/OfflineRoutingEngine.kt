@@ -6,73 +6,86 @@ import eu.magicsk.transi.data.models.Journey
 import eu.magicsk.transi.data.models.Part
 import eu.magicsk.transi.data.models.PartStop
 import eu.magicsk.transi.data.models.ROUTE_TYPE_WALK
-import eu.magicsk.transi.data.models.distance
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
 import java.util.UUID
 import javax.inject.Inject
-import kotlin.coroutines.CoroutineContext
+import javax.inject.Singleton
 
 /** Ids of offline journeys, which page like neither online source. */
 const val OFFLINE_JOURNEY_PREFIX = "o-"
 
-private const val PLATFORM_WALK_SECONDS = 60
-private const val MINUTE = 60
-private const val DAY = 86_400
-private const val HOUR = 3_600
+/** Minutes to spare at every change when the rider set none, as on iOS and the server. */
+const val DEFAULT_MIN_CHANGE_MINUTES = 1
 
-/** Searched ahead (or back, for arrivals) first, then up to a day when that finds too few journeys. */
-private val WINDOWS = listOf(4 * HOUR, 24 * HOUR)
-
-// ponytail: a service day's GTFS times are assumed to end by 30:00 (this feed ends at 29:05); later ones are not loaded.
-private const val LAST_SERVICE_SECOND = 30 * HOUR
-private const val MAX_LEGS = 6
-private const val CANDIDATES = 30
-private const val WANTED_JOURNEYS = 5
-private const val MAX_WAIT = 12 * HOUR
-
-// Same-named stops this close are platforms of one station (the widest real one, Americké nám., spans 416 m);
-// farther ones are stops of another town, like Rovinka, Majerská 7.5 km from Majerská.
-private const val STATION_RADIUS_METERS = 500.0
-
-private const val BUS_STATION = "Autobusová stanica"
-private val TOWN_PREFIXES = listOf("Bratislava, ", "Rovinka, ", "Dunajská Lužná, ", "Miloslavov, ")
-
-private const val TRIPS_SQL = """
-    SELECT t.rowid AS trip, r.route_short_name AS line, r.route_type AS type, t.trip_headsign AS headsign
-    FROM trips t JOIN base.routes r ON r.route_id = t.route_id AND r.feed = t.feed
-    WHERE t.service_id = ? AND t.feed = ?
-"""
-
-private const val STOP_TIMES_SQL = """
-    SELECT t.rowid AS trip, s.rowid AS stop, st.departure_time AS time,
-        (st.pickup_type = 3 OR st.drop_off_type = 3) AS request
-    FROM trips t
-    JOIN stop_times st ON st.trip_id = t.trip_id AND st.feed = t.feed
-    JOIN base.stops s ON s.stop_id = st.stop_id AND s.feed = st.feed
-    WHERE t.service_id = ? AND t.feed = ? AND st.departure_time BETWEEN ? AND ?
-    ORDER BY t.rowid, st.stop_sequence
-"""
+/** Departure searches find the journeys leaving within this window after the requested time, arrive-by ones those arriving within it before. */
+private const val SEARCH_WINDOW_SECONDS = 60 * 60
+/** A window with fewer journeys than this is doubled, up to [MAX_SEARCH_WINDOW_SECONDS]. */
+private const val MIN_WINDOW_JOURNEYS = 3
+private const val MAX_SEARCH_WINDOW_SECONDS = 8 * 60 * 60
+/** Arrive-by searches also try departures this long before the window, so journeys this long still arrive in it. */
+private const val MAX_ARRIVE_BY_JOURNEY_SECONDS = 2 * 60 * 60
+/** The previous service day's trips run past midnight until about this time. */
+private const val EARLY_MORNING_SECONDS = 5 * 60 * 60
+/** A search needs at most the previous, requested and next service day. */
+private const val DAY_CACHE_LIMIT = 3
+private const val FOOTPATH_CACHE_LIMIT = 2
 
 /**
- * The offline trip planner over the downloaded timetables: a port of the iOS `OfflineRoutingEngine`
- * (TimetableDatabase.swift). stop_times count seconds from noon minus 12 hours of the service day.
+ * A stop name the timetables lack takes the stops this close to where the stop was picked whose name contains it (the
+ * widest real station, Americké nám., spans 416 m).
  */
+private const val STATION_RADIUS_METERS = 500.0
+
+/** Stop names of the stops list to more timetable names, as on iOS and the server (OfflineStopResolver). */
+private val STOP_ALIASES = mapOf(
+    "Autobusová stanica" to listOf("Bratislava, AS", "Bratislava, Autobusová stanica"),
+    "Hlavná stanica" to listOf("Bratislava hl.st.", "Bratislava hlavná stanica", "Bratislava, Hlavná stanica"),
+    "Stn. Petržalka" to listOf("Bratislava-Petržalka", "Bratislava, Petržalka"),
+    "Stn. Vajnory" to listOf("Bratislava-Vajnory"),
+    "Stn. Vinohrady" to listOf("Bratislava-Vinohrady"),
+    "Stn. Nové Mesto" to listOf("Bratislava-Nové Mesto"),
+    "Pezinok, Žel. stanica" to listOf("Pezinok"),
+    "Senec, Žel. stanica" to listOf("Senec"),
+    "Miloslavov, Žel. stanica" to listOf("Miloslavov"),
+    "Rovinka" to listOf("Rovinka"),
+)
+
+/** Where an offline trip starts or ends. */
+sealed interface OfflineTripEnd {
+    /**
+     * The stops named like [stop], as picked from the stops list. A name the timetables lack takes the stops around
+     * where the stop stands whose name contains it, else that place as a [Point].
+     */
+    data class Named(val stop: Stop) : OfflineTripEnd
+
+    /** A place, like the rider's location: the trip walks from or to the stops within the walk limit, labelled [name]. */
+    data class Point(val lat: Double, val lon: Double, val name: String) : OfflineTripEnd
+}
+
+/** A page of offline journeys and where the next page starts. */
+data class OfflineJourneys(val journeys: List<Journey>, val next: OfflineNextPage)
+
+/** Passed back to [OfflineRoutingEngine.search], with the same ends and options, for the journeys after a page. */
+data class OfflineNextPage(val date: Instant)
+
+/**
+ * The offline trip planner over the downloaded timetables: a port of the iOS one (OfflineRoutingEngine,
+ * OfflineTimetableRouter and OfflineJourneyGrouper), which the server runs too. Keeps the stops, the footpaths of the
+ * last walk limits and the timetables of the last service days of the open database in memory.
+ */
+@Singleton
 class OfflineRoutingEngine @Inject constructor(private val database: TimetableDatabase) {
     val isReady: Boolean get() = database.isReady
 
-    /**
-     * About 5 journeys between the stops [from] and [to], soonest first: leaving at or after [date], or with
-     * [ArrivalDeparture.ARRIVAL] the latest ones arriving by it. Empty when none is found; null when the database
-     * is not open or has no stop for [from] or [to] (see [stopsNamed]), for the online planner to answer.
-     */
+    private val lock = Any()
+    private var cache: TimetableCache? = null
+
+    /** The first page of [search] between two stops; null when the database is not open or has no stop for one. */
     suspend fun plan(
         from: Stop,
         to: Stop,
@@ -80,445 +93,461 @@ class OfflineRoutingEngine @Inject constructor(private val database: TimetableDa
         arrivalDeparture: ArrivalDeparture,
         maxTransfers: Int,
         maxWalkMinutes: Int,
-    ): List<Journey>? {
-        val (day, time) = serviceTime(date)
-        val arrival = arrivalDeparture == ArrivalDeparture.ARRIVAL
-        val maxLegs = (maxTransfers + 1).coerceIn(1, MAX_LEGS)
-        val context = currentCoroutineContext()
-        var journeys = emptyList<Journey>()
-        for (window in WINDOWS) {
-            val start = if (arrival) time - window else time
-            // Stops and trips come from one read: a database replaced in between would mismatch their indexes.
-            val loaded = database.read { db ->
-                val (stops, stopIndex) = loadStops(db)
-                val origins = stopsNamed(stops, from.name, StopGps(lon = from.lng, lat = from.lat))
-                val destinations = stopsNamed(stops, to.name, StopGps(lon = to.lng, lat = to.lat))
-                val named = origins.isNotEmpty() && destinations.isNotEmpty()
-                val trips = if (named) loadTrips(db, stopIndex, day, start, start + window, context) else emptyList()
-                Loaded(stops, origins, destinations, trips)
-            } ?: return null
-            if (loaded.origins.isEmpty() || loaded.destinations.isEmpty()) return null
-            journeys = withContext(Dispatchers.Default) {
-                val (stops, origins, destinations, trips) = loaded
-                searchJourneys(stops, trips, origins, destinations, time, arrival, maxLegs, walkTransfers = maxWalkMinutes >= 1)
-                    .map { journey(it, stops, trips, day) }
-                    .distinctBy { it.sameRidesKey }
-            }
-            if (journeys.size >= WANTED_JOURNEYS) break
-        }
-        return journeys.sortedBy { it.parts.first().startDeparture }
-    }
+        minChangeMinutes: Int = DEFAULT_MIN_CHANGE_MINUTES,
+        stops: List<Stop> = emptyList(),
+    ): List<Journey>? = search(
+        OfflineTripEnd.Named(from), OfflineTripEnd.Named(to), date, arrivalDeparture, maxTransfers, maxWalkMinutes,
+        minChangeMinutes, stops = stops,
+    )?.journeys
 
-    private data class Loaded(
-        val stops: List<OfflineStop>,
-        val origins: Set<Int>,
-        val destinations: Set<Int>,
-        val trips: List<OfflineTrip>,
-    )
-
-    /** Every stop, and the list index of each stop rowid (-1 for none). */
-    private fun loadStops(db: SQLiteDatabase): Pair<List<OfflineStop>, IntArray> {
-        val rowids = ArrayList<Int>()
-        val stops = ArrayList<OfflineStop>()
-        db.select("SELECT rowid, stop_name, platform_code, zone_id, stop_lat, stop_lon FROM base.stops").use { c ->
-            while (c.moveToNext()) {
-                rowids += c.getInt(0)
-                stops += OfflineStop(
-                    name = c.getString(1),
-                    platform = c.string("platform_code")?.takeIf { it.isNotBlank() },
-                    // "-" marks stops outside the fare zones.
-                    zone = c.string("zone_id")?.takeIf { it.isNotBlank() && it != "-" },
-                    gps = StopGps(lon = c.getDouble(5), lat = c.getDouble(4)),
-                )
-            }
+    /**
+     * Journeys from [from] to [to]: leaving from [date] on, soonest first; with [ArrivalDeparture.ARRIVAL] arriving by
+     * it, in arrival order (see [sortedOfflineJourneys]). [page], a previous page's [OfflineJourneys.next], continues
+     * the list after it instead ([date] is then unused): later departures, or later arrivals for arrive-by, as online
+     * paging does. [stops], the stops list, links each leg's stops to it. Empty journeys when none runs; null when the
+     * database is not open or closes meanwhile, or an end has no stop within reach, for the online planner to answer.
+     */
+    suspend fun search(
+        from: OfflineTripEnd,
+        to: OfflineTripEnd,
+        date: Instant,
+        arrivalDeparture: ArrivalDeparture,
+        maxTransfers: Int,
+        maxWalkMinutes: Int,
+        minChangeMinutes: Int = DEFAULT_MIN_CHANGE_MINUTES,
+        page: OfflineNextPage? = null,
+        stops: List<Stop> = emptyList(),
+    ): OfflineJourneys? {
+        if (!database.isReady) {
+            synchronized(lock) { cache = null }
+            return null
         }
-        val index = IntArray((rowids.maxOrNull() ?: -1) + 1) { -1 }
-        rowids.forEachIndexed { stop, rowid -> index[rowid] = stop }
-        return stops to index
+        val network = network(maxWalkMinutes.coerceAtLeast(0)) ?: return null
+        return OfflinePlanner(network) { day -> timetable(day, network.stops) }
+            .search(from, to, date, arrivalDeparture, maxTransfers, minChangeMinutes, page, stops)
     }
 
     /**
-     * The trips running between [from] and [to] (seconds after midnight of [day]), cut to their stops in that window.
-     * A trip of the previous or next service day has its times shifted by a day, so night trips connect.
+     * Whether the offline timetables still have trains on [date]'s Bratislava day: the operator publishes each year's
+     * only around its start. True without any trains (they are then never missing) or an open database.
      */
-    private fun loadTrips(
-        db: SQLiteDatabase,
-        stopIndex: IntArray,
-        day: LocalDate,
-        from: Int,
-        to: Int,
-        context: CoroutineContext,
-    ): List<OfflineTrip> {
-        val feeds = db.select("SELECT feed FROM feed_info").use { c ->
-            buildList { while (c.moveToNext()) c.string("feed")?.let(::add) }
+    suspend fun coversTrains(date: Instant): Boolean =
+        coversTrains(date, database.read { db -> synchronized(lock) { cacheFor(db).lastTrainsDay(db) } })
+
+    private suspend fun network(maxWalkMinutes: Int): OfflineNetwork? = database.read { db ->
+        synchronized(lock) {
+            val cache = cacheFor(db)
+            val stops = cache.stops ?: loadStops(db.query).also { cache.stops = it }
+            val footpaths = cache.footpaths.getOrPut(maxWalkMinutes) { buildFootpaths(stops.stops, maxWalkMinutes) }
+            cache.footpaths.trim(FOOTPATH_CACHE_LIMIT)
+            OfflineNetwork(stops, footpaths)
         }
-        val trips = ArrayList<OfflineTrip>()
-        // Service days whose times (0 … LAST_SERVICE_SECOND, shifted by a day each) overlap the window.
-        for (offset in -Math.floorDiv(LAST_SERVICE_SECOND - from, DAY)..Math.floorDiv(to, DAY)) {
-            val date = day.plusDays(offset.toLong())
-            // A day around a clock change is not 24 hours long.
-            val shift = (serviceDayStart(date).epochSecond - serviceDayStart(day).epochSecond).toInt()
-            for (feed in feeds) {
-                for (service in db.activeServiceIds(feed, date)) {
-                    context.ensureActive()
-                    val lines = HashMap<Int, TripLine>()
-                    db.select(TRIPS_SQL, service, feed).use { c ->
-                        while (c.moveToNext()) {
-                            val trip = c.int("trip") ?: continue
-                            val type = c.int("type") ?: continue
-                            lines[trip] = TripLine(c.string("line").orEmpty(), type, c.string("headsign"))
-                        }
-                    }
-                    db.select(STOP_TIMES_SQL, service, feed, from - shift, to - shift).use { c ->
-                        val count = c.count
-                        val tripIds = IntArray(count)
-                        val stops = IntArray(count)
-                        val times = IntArray(count)
-                        val requests = BooleanArray(count)
-                        for (row in 0 until count) {
-                            c.moveToPosition(row)
-                            tripIds[row] = c.getInt(0)
-                            stops[row] = stopIndex[c.getInt(1)]
-                            times[row] = c.getInt(2) + shift
-                            requests[row] = c.getInt(3) == 1
-                        }
-                        // Rows come trip by trip, each in stop order.
-                        var first = 0
-                        for (row in 1..count) {
-                            if (row < count && tripIds[row] == tripIds[first]) continue
-                            lines[tripIds[first]]?.let { line ->
-                                trips += OfflineTrip(
-                                    line.name, line.routeType, line.headsign, stops.copyOfRange(first, row),
-                                    times.copyOfRange(first, row), requests.copyOfRange(first, row),
-                                )
-                            }
-                            first = row
-                        }
-                    }
-                }
-            }
-        }
-        return trips
     }
 
-    private class TripLine(val name: String, val routeType: Int, val headsign: String?)
+    /** The day's timetable; null when the database closed or was replaced since [stops] were loaded. */
+    private suspend fun timetable(day: LocalDate, stops: OfflineStops): OfflineDay? = database.read { db ->
+        // Overlapping searches wait for one load of a day instead of each loading it.
+        synchronized(lock) {
+            val cache = cacheFor(db)
+            if (cache.stops !== stops) return@read null
+            cache.days.getOrPut(day) {
+                val services = TIMETABLE_FEEDS.associateWith { db.activeServiceIds(it, day) }
+                loadDay(db.query, stops, services, serviceDayStart(day))
+            }.also { cache.days.trim(DAY_CACHE_LIMIT) }
+        }
+    }
 
-    private fun journey(legs: List<Leg>, stops: List<OfflineStop>, trips: List<OfflineTrip>, day: LocalDate): Journey {
-        val zones = sortedSetOf<String>()
-        val parts = legs.map { leg ->
+    /** The cache of [db], a new one after the database was replaced. Under [lock]. */
+    private fun cacheFor(db: SQLiteDatabase): TimetableCache =
+        cache?.takeIf { it.db === db } ?: TimetableCache(db).also { cache = it }
+
+    private class TimetableCache(val db: SQLiteDatabase) {
+        var stops: OfflineStops? = null
+        /** Least recently used first. */
+        val days = LinkedHashMap<LocalDate, OfflineDay>(DAY_CACHE_LIMIT + 1, 0.75f, true)
+        val footpaths = LinkedHashMap<Int, OfflineFootpaths>(FOOTPATH_CACHE_LIMIT + 1, 0.75f, true)
+        private var lastTrainsDayLoaded = false
+        private var lastTrainsDay: String? = null
+
+        fun lastTrainsDay(db: SQLiteDatabase): String? {
+            if (!lastTrainsDayLoaded) {
+                lastTrainsDay = lastTrainsDay(db.query)
+                lastTrainsDayLoaded = true
+            }
+            return lastTrainsDay
+        }
+    }
+}
+
+private val SQLiteDatabase.query: TimetableQuery get() = { sql, args -> select(sql, *args) }
+
+/** yyyyMMdd of the last day of the trains feed's calendar; null without trains. */
+internal fun lastTrainsDay(query: TimetableQuery): String? =
+    query("SELECT MAX(end_date) FROM calendar WHERE feed = 'trains'", emptyArray())
+        .use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
+
+/** Whether the trains feed, running until [lastTrainsDay] (none: never missing), covers [date]'s Bratislava day. */
+internal fun coversTrains(date: Instant, lastTrainsDay: String?): Boolean =
+    lastTrainsDay == null || date.atZone(BRATISLAVA).toLocalDate().serviceDate() <= lastTrainsDay
+
+private fun <K, V> LinkedHashMap<K, V>.trim(limit: Int) {
+    while (size > limit) remove(keys.first())
+}
+
+/**
+ * Journeys sorted as the planner lists offline ones: soonest departure first; for arrive-by, whose pages are cut by
+ * arrival, earliest arrival first and among those the latest departure, so a later page never lands above them.
+ */
+fun sortedOfflineJourneys(journeys: List<Journey>, arrivalDeparture: ArrivalDeparture): List<Journey> =
+    if (arrivalDeparture == ArrivalDeparture.ARRIVAL) {
+        journeys.sortedWith(compareBy<Journey> { it.parts.last().endArrival }.thenByDescending { it.parts.first().startDeparture })
+    } else {
+        journeys.sortedBy { it.parts.first().startDeparture }
+    }
+
+/** The stops and the footpaths of one walk limit. */
+internal class OfflineNetwork(val stops: OfflineStops, val footpaths: OfflineFootpaths)
+
+/** A place a trip starts or ends at, which is no stop. */
+private class Place(val name: String, val lat: Double, val lon: Double) {
+    val gps get() = StopGps(lon = lon, lat = lat)
+}
+
+/** A trip end resolved to the stops it starts or ends at: [named] ones, or those around [place]. */
+private class ResolvedEnd(val endpoints: List<Endpoint>, val named: List<Int>, val place: Place?) {
+    /** The walk between the place and its nearest stop; none at named stops. */
+    val shortestWalk get() = if (place == null) 0 else endpoints.minOfOrNull { it.walk } ?: 0
+
+    /** At a place, only the stops it walks to in less than [seconds]. */
+    fun within(seconds: Int) = if (place == null) this else ResolvedEnd(endpoints.filter { it.walk < seconds }, named, place)
+}
+
+/** Where the whole walk starts or ends. */
+private class WalkEnd(val name: String, val code: String?, val gps: StopGps)
+
+/** The whole way on foot, which takes [seconds]. */
+private class WholeWalk(val start: WalkEnd, val end: WalkEnd, val seconds: Int)
+
+/** The engine's search over the timetables in memory, which [timetable] gives by service day (null when closed). */
+internal class OfflinePlanner(
+    private val network: OfflineNetwork,
+    private val timetable: suspend (LocalDate) -> OfflineDay?,
+) {
+    private val stops = network.stops.stops
+
+    suspend fun search(
+        from: OfflineTripEnd,
+        to: OfflineTripEnd,
+        date: Instant,
+        arrivalDeparture: ArrivalDeparture,
+        maxTransfers: Int,
+        minChangeMinutes: Int,
+        page: OfflineNextPage?,
+        imhdStops: List<Stop>,
+    ): OfflineJourneys? = withContext(Dispatchers.Default) {
+        val resolvedOrigin = resolve(from, POINT_ORIGIN) ?: return@withContext null
+        val resolvedDestination = resolve(to, POINT_DESTINATION) ?: return@withContext null
+        val wholeWalk = wholeWalk(resolvedOrigin, resolvedDestination)
+        // A ride walks from and to a place end, at least to its nearest stop: when that alone takes as long as the whole
+        // walk, no ride beats it. Nor does one from or to a stop that takes as long to walk to with the walk at the
+        // other end, so the router starts from and to only the stops close enough (as the server does).
+        val ridesCanBeatWalk =
+            wholeWalk == null || resolvedOrigin.shortestWalk + resolvedDestination.shortestWalk < wholeWalk.seconds
+        val origin = wholeWalk?.let { resolvedOrigin.within(it.seconds - resolvedDestination.shortestWalk) } ?: resolvedOrigin
+        val destination =
+            wholeWalk?.let { resolvedDestination.within(it.seconds - resolvedOrigin.shortestWalk) } ?: resolvedDestination
+        val arrival = arrivalDeparture == ArrivalDeparture.ARRIVAL
+        val searchDate = page?.date ?: date
+        val arrivingAfter = if (arrival) page?.date else null
+        var window = SEARCH_WINDOW_SECONDS
+        var candidates = emptyList<OfflineCandidate>()
+        while (ridesCanBeatWalk) {
+            // An arrive-by page that continues a list keeps its lower bound and widens forward, so it never returns
+            // journeys from before it, which the list already shows.
+            val windowDate = arrivingAfter?.plusSeconds(window.toLong()) ?: searchDate
+            candidates = searchWindow(
+                origin, destination, windowDate, window, arrival, maxTransfers, minChangeMinutes, wholeWalk?.seconds,
+            ) ?: return@withContext null
+            // A ride that takes as long as walking the whole way is no help on any page, like one riding away and
+            // walking back; left out before counting, so the window widens to the rides that are.
+            if (wholeWalk != null) candidates = candidates.filter { it.durationSeconds < wholeWalk.seconds }
+            if (candidates.size >= MIN_WINDOW_JOURNEYS || window >= MAX_SEARCH_WINDOW_SECONDS) break
+            window *= 2
+        }
+        val rides = groupJourneys(candidates, arrivalDeparture)
+        // The first page also walks the whole way when it can, unless a ride gets there sooner (or lets the rider leave
+        // later when arriving by a time).
+        val walk = if (page == null) wholeWalk?.let { walkJourney(it, date, arrival) } else null
+        val beatsRides = walk != null && rides.all {
+            if (arrival) walk.departureSeconds >= it.departureSeconds else walk.arrivalSeconds <= it.arrivalSeconds
+        }
+        val stopIds = ImhdStopIds(imhdStops)
+        val journeys = (if (beatsRides) rides + walk!! else rides).sortedWith(displayOrder(arrivalDeparture)).map {
+            Journey(OFFLINE_JOURNEY_PREFIX + UUID.randomUUID(), withStops(it, stopIds), it.zones.sorted())
+        }
+        val withRides = journeys.filter { journey -> journey.parts.any { !it.isWalk } }
+        OfflineJourneys(sortedOfflineJourneys(journeys, arrivalDeparture), nextPage(searchDate, withRides, arrival, page != null))
+    }
+
+    /**
+     * Where the next page starts: where this one's window ended, so no journey is skipped; a window widened for sparse
+     * service ends after its last journey. Arrive-by pages move forward too, as online paging does: the next one's
+     * arrivals come after this one's (the first page's reach the requested time).
+     */
+    private fun nextPage(searchDate: Instant, journeys: List<Journey>, arrival: Boolean, continuing: Boolean): OfflineNextPage {
+        val window = searchDate.plusSeconds(SEARCH_WINDOW_SECONDS.toLong())
+        val widest = searchDate.plusSeconds(MAX_SEARCH_WINDOW_SECONDS.toLong())
+        val next = if (!arrival) {
+            journeys.maxOfOrNull { it.parts.first().startDeparture }?.let { maxOf(window, it.plusSeconds(1)) } ?: widest
+        } else {
+            val latestArrival = journeys.maxOfOrNull { it.parts.last().endArrival }
+            when {
+                continuing -> latestArrival?.let { maxOf(window, it) } ?: widest
+                else -> latestArrival?.takeIf { it > searchDate } ?: searchDate
+            }
+        }
+        return OfflineNextPage(next)
+    }
+
+    private fun resolve(end: OfflineTripEnd, anchor: Int): ResolvedEnd? {
+        val place = when (end) {
+            is OfflineTripEnd.Point -> Place(end.name, end.lat, end.lon)
+            is OfflineTripEnd.Named -> {
+                val named = stopsNamed(end.stop.name, end.stop.lat, end.stop.lng)
+                if (named.isNotEmpty()) return ResolvedEnd(namedEndpoints(named, network.footpaths), named, null)
+                Place(end.stop.name, end.stop.lat, end.stop.lng)
+            }
+        }
+        val endpoints = pointEndpoints(stops, place.lat, place.lon, network.footpaths.limitSeconds, anchor)
+        return if (endpoints.isEmpty()) null else ResolvedEnd(endpoints, emptyList(), place)
+    }
+
+    /**
+     * The stops named like [name] (also with "Bratislava, " and the aliases), as on iOS and the server; else, unlike
+     * them, only those within [STATION_RADIUS_METERS] of where it was picked whose name contains it (iOS takes them
+     * anywhere, like every town's "Cintorín"), without train stations.
+     */
+    private fun stopsNamed(name: String, lat: Double, lon: Double): List<Int> {
+        if (name.isBlank()) return emptyList()
+        val names = setOf(name, "Bratislava, $name") + STOP_ALIASES[name].orEmpty()
+        return stops.indices.filter { stops[it].name in names }.ifEmpty {
+            val bare = name.substringAfter(",").trim()
+            stops.indices.filter {
+                val stop = stops[it]
+                stop.feed != "trains" && stop.name.contains(bare, ignoreCase = true) &&
+                    haversineMeters(lat, lon, stop.lat, stop.lon) <= STATION_RADIUS_METERS
+            }
+        }
+    }
+
+    /**
+     * Journeys leaving in `[date, date + window)`, or arriving in `(date - window, date]`, with seconds relative to the
+     * requested service day. Trips of the previous service day run past midnight, and the next day's start inside a
+     * window that crosses it. Null when the database closed.
+     */
+    private suspend fun searchWindow(
+        origin: ResolvedEnd,
+        destination: ResolvedEnd,
+        date: Instant,
+        window: Int,
+        arrival: Boolean,
+        maxTransfers: Int,
+        minChangeMinutes: Int,
+        maxDuration: Int?,
+    ): List<OfflineCandidate>? {
+        val day = date.atZone(BRATISLAVA).toLocalDate()
+        val dayStart = serviceDayStart(day)
+        val seconds = (date.epochSecond - dayStart.epochSecond).toInt()
+        val first = if (arrival) seconds - window - MAX_ARRIVE_BY_JOURNEY_SECONDS else seconds
+        val last = if (arrival) seconds else seconds + window - 1
+        // The next day's trips can be boarded after a walk to them that starts before it; arriving by a time before
+        // it, none can be.
+        val longestWalkToBoard = when {
+            arrival -> 0
+            origin.place != null -> origin.endpoints.maxOfOrNull { it.walk } ?: 0
+            else -> network.footpaths.limitSeconds
+        }
+        val candidates = ArrayList<OfflineCandidate>()
+        for (offset in -1..1) {
+            val serviceDate = day.plusDays(offset.toLong())
+            // Converts to that day's seconds; a day around a clock change is not 24 hours long.
+            val shift = (dayStart.epochSecond - serviceDayStart(serviceDate).epochSecond).toInt()
+            if (offset == -1 && first >= EARLY_MORNING_SECONDS) continue
+            if (offset == 1 && last + longestWalkToBoard < -shift) continue
+            val timetable = timetable(serviceDate) ?: return null
+            val router = OfflineTimetableRouter(stops.size, timetable, network.footpaths, minChangeMinutes.coerceAtLeast(0) * 60)
+            val found = router.route(
+                origin.endpoints, destination.endpoints, (first + shift)..(last + shift),
+                if (arrival) seconds + shift else null, maxTransfers, maxDuration,
+            )
+            found.mapTo(candidates) { candidate(it, timetable, origin.place, destination.place, dayStart) }
+        }
+        // Earlier arrivals belong to the next page.
+        return if (arrival) candidates.filter { it.arrivalSeconds > seconds - window } else candidates
+    }
+
+    private fun candidate(legs: List<Leg>, day: OfflineDay, origin: Place?, destination: Place?, dayStart: Instant): OfflineCandidate {
+        val parts = ArrayList<Part>()
+        val rides = ArrayList<OfflineRide>()
+        val dayRides = ArrayList<DayRide>()
+        val zones = HashSet<String>()
+        var walkSeconds = 0
+        fun time(seconds: Int) = day.dayStart.plusSeconds(seconds.toLong())
+        fun place(at: Int) = when (at) {
+            POINT_ORIGIN -> origin
+            POINT_DESTINATION -> destination
+            else -> null
+        }
+        for (leg in legs) {
             when (leg) {
                 is Leg.Walk -> {
-                    val from = stops[leg.from]
-                    val to = stops[leg.to]
-                    Part(
-                        startStopName = from.name,
-                        endStopName = to.name,
-                        startStopCode = from.platform,
-                        endStopCode = to.platform,
-                        startDeparture = wallClock(day, leg.departure),
-                        endArrival = wallClock(day, leg.departure + PLATFORM_WALK_SECONDS),
+                    val fromPlace = place(leg.from)
+                    val toPlace = place(leg.to)
+                    // A place has no zone.
+                    val fromStop = if (fromPlace == null) stops[leg.from].also { it.zone?.let(zones::add) } else null
+                    val toStop = if (toPlace == null) stops[leg.to].also { it.zone?.let(zones::add) } else null
+                    parts += Part(
+                        startStopName = fromPlace?.name ?: fromStop?.name,
+                        endStopName = toPlace?.name ?: toStop?.name,
+                        startStopCode = fromStop?.platform,
+                        endStopCode = toStop?.platform,
+                        startDeparture = time(leg.start),
+                        endArrival = time(leg.end),
                         routeType = ROUTE_TYPE_WALK,
                         tripHeadsign = null,
                         routeShortName = null,
-                        startStopGps = from.gps,
-                        endStopGps = to.gps,
+                        startStopGps = fromPlace?.gps ?: fromStop?.gps,
+                        endStopGps = toPlace?.gps ?: toStop?.gps,
                     )
+                    walkSeconds += leg.end - leg.start
                 }
-                is Leg.Ride -> {
-                    val trip = trips[leg.trip]
-                    val calls = (leg.board..leg.alight).map { position ->
-                        val stop = stops[trip.stops[position]]
-                        stop.zone?.let(zones::add)
-                        PartStop(
-                            name = stop.name,
-                            platform = stop.platform,
-                            time = wallClock(day, trip.times[position]),
-                            gps = stop.gps,
-                            zone = stop.zone,
-                            isRequestStop = trip.requestStops[position],
-                            stopId = null,
-                        )
-                    }
-                    val board = calls.first()
-                    val alight = calls.last()
-                    Part(
+                is Leg.OnTrip -> {
+                    val ride = leg.ride
+                    val route = day.routes[ride.route]
+                    val trip = day.trips[route.trips[ride.trip]]
+                    val row = ride.trip * route.stops.size
+                    val board = stops[route.stops[ride.board]]
+                    val alight = stops[route.stops[ride.alight]]
+                    val boards = time(route.departures[row + ride.board])
+                    val alights = time(route.arrivals[row + ride.alight])
+                    parts += Part(
                         startStopName = board.name,
                         endStopName = alight.name,
                         startStopCode = board.platform,
                         endStopCode = alight.platform,
-                        startDeparture = board.time,
-                        endArrival = alight.time,
+                        startDeparture = boards,
+                        endArrival = alights,
                         routeType = trip.routeType,
                         tripHeadsign = trip.headsign,
                         routeShortName = trip.line,
                         startStopGps = board.gps,
                         endStopGps = alight.gps,
-                        stops = calls,
                     )
+                    rides += OfflineRide(
+                        trip.key, route.stops[ride.board], route.stops[ride.alight], boards.epochSecond, alights.epochSecond,
+                    )
+                    dayRides += DayRide(day, ride)
+                    for (position in ride.board..ride.alight) stops[route.stops[position]].zone?.let(zones::add)
                 }
             }
         }
-        return Journey(OFFLINE_JOURNEY_PREFIX + UUID.randomUUID(), parts, zones.toList())
-    }
-}
-
-/**
- * GTFS times count from noon minus 12 hours of the service day: midnight, except on the days the clocks change, which
- * have 23 or 25 hours.
- */
-internal fun serviceDayStart(day: LocalDate): Instant =
-    day.atTime(LocalTime.NOON).atZone(BRATISLAVA).toInstant().minusSeconds(12 * 3600L)
-
-/** The Bratislava service day of [time] and its second of that day, as stop_times count them. */
-internal fun serviceTime(time: Instant): Pair<LocalDate, Int> {
-    val day = time.atZone(BRATISLAVA).toLocalDate()
-    return day to (time.epochSecond - serviceDayStart(day).epochSecond).toInt()
-}
-
-/** The instant [seconds] into the service day [day] (negative or past a day too). */
-internal fun wallClock(day: LocalDate, seconds: Int): Instant = serviceDayStart(day).plusSeconds(seconds.toLong())
-
-/** The station of a stop name, whose platforms connect by a minute's walk: without the town, "AS" as the bus station. */
-internal fun stationName(stopName: String): String {
-    val name = TOWN_PREFIXES.fold(stopName) { name, prefix -> name.replace(prefix, "") }
-    return if (name == "AS") BUS_STATION else name
-}
-
-/**
- * Every platform of the station named [name]: its stops near those of exactly that name (another town's stop of the
- * same station name is not one). A name of no station (the timetables have no Suché mýto, and write Gajary, NAFTA)
- * takes the stops within [STATION_RADIUS_METERS] of [place], where the stop was picked: those whose name contains it,
- * else all of them. Empty when there are none.
- */
-internal fun stopsNamed(stops: List<OfflineStop>, name: String, place: StopGps): Set<Int> {
-    if (name.isBlank()) return emptySet()
-    val station = stationName(name)
-    val platforms = stops.indices.filter { stops[it].station == station }
-    // ponytail: a name matching no stop exactly takes every platform of its station, which could span two towns;
-    // no stop name of the live feed does that.
-    val named = platforms.filter { stops[it].name.equals(name, ignoreCase = true) }.ifEmpty { platforms }
-    return platforms.filter { platform -> named.any { isNear(stops[it].gps, stops[platform].gps) } }
-        .ifEmpty {
-            val around = stops.indices.filter { isNear(stops[it].gps, place) }
-            around.filter { stops[it].name.contains(name, ignoreCase = true) }.ifEmpty { around }
-        }
-        .toSet()
-}
-
-/** Whether [a] and [b] are within [STATION_RADIUS_METERS]. */
-internal fun isNear(a: StopGps, b: StopGps): Boolean = a.distance(b) <= STATION_RADIUS_METERS
-
-internal class OfflineStop(val name: String, val platform: String?, val zone: String?, val gps: StopGps) {
-    val station = stationName(name)
-}
-
-/** A run of a line: its stops (indexes) in order with their times in seconds after midnight of the search day. */
-internal class OfflineTrip(
-    val line: String,
-    val routeType: Int,
-    val headsign: String?,
-    val stops: IntArray,
-    val times: IntArray,
-    val requestStops: BooleanArray = BooleanArray(stops.size),
-)
-
-internal sealed interface Leg {
-    /** On [trip] from its [board]th to its [alight]th stop. */
-    data class Ride(val trip: Int, val board: Int, val alight: Int) : Leg
-
-    /** A minute's walk between two platforms of a station. */
-    data class Walk(val from: Int, val to: Int, val departure: Int) : Leg
-}
-
-/**
- * Journeys leaving [origins] at or after [time]; with [arrival], the latest ones reaching [destinations] by [time],
- * found by the same search over the timetable reversed in time.
- */
-internal suspend fun searchJourneys(
-    stops: List<OfflineStop>,
-    trips: List<OfflineTrip>,
-    origins: Set<Int>,
-    destinations: Set<Int>,
-    time: Int,
-    arrival: Boolean,
-    maxLegs: Int,
-    walkTransfers: Boolean,
-): List<List<Leg>> {
-    if (!arrival) {
-        return OfflineRouter(stops, trips, maxLegs, walkTransfers, reversed = false).search(origins, destinations, time)
-    }
-    val reversed = reversedInTime(trips)
-    return OfflineRouter(stops, reversed, maxLegs, walkTransfers, reversed = true).search(destinations, origins, -time)
-        .map { legs -> legs.forwardInTime(reversed) }
-}
-
-/** [trips] backwards: stops reversed, times negated, so an earliest arrival on them is a latest departure. */
-internal fun reversedInTime(trips: List<OfflineTrip>): List<OfflineTrip> = trips.map { trip ->
-    OfflineTrip(
-        trip.line, trip.routeType, trip.headsign, trip.stops.reversedArray(),
-        IntArray(trip.times.size) { -trip.times[trip.times.lastIndex - it] }, trip.requestStops.reversedArray(),
-    )
-}
-
-/** Legs found on [reversedInTime] trips, forwards in time. */
-private fun List<Leg>.forwardInTime(trips: List<OfflineTrip>): List<Leg> = asReversed().map { leg ->
-    when (leg) {
-        is Leg.Ride -> trips[leg.trip].stops.lastIndex.let { last -> Leg.Ride(leg.trip, last - leg.alight, last - leg.board) }
-        is Leg.Walk -> Leg.Walk(leg.to, leg.from, -leg.departure - PLATFORM_WALK_SECONDS)
-    }
-}
-
-/**
- * The iOS search over trips in memory, up to [maxLegs] rides changing (with [walkTransfers]) to another platform of
- * the station; stops and trips are referred to by their list index. [reversed] when the trips are [reversedInTime].
- */
-internal class OfflineRouter(
-    private val stops: List<OfflineStop>,
-    private val trips: List<OfflineTrip>,
-    private val maxLegs: Int,
-    private val walkTransfers: Boolean,
-    private val reversed: Boolean,
-) {
-    private class Call(val trip: Int, val position: Int, val time: Int)
-
-    /** A stop reached by [ride] (after [walk] to its boarding platform) from [parent]; the root has neither. */
-    private class Label(val parent: Label?, val walk: Leg.Walk?, val ride: Leg.Ride?, val stop: Int, val time: Int) {
-        fun legs(): List<Leg> =
-            generateSequence(this) { it.parent }.toList().asReversed().flatMap { listOfNotNull(it.walk, it.ride) }
-    }
-
-    /** Trips calling at each stop, by time. */
-    private val calls: List<List<Call>> = List(stops.size) { ArrayList<Call>() }.also { calls ->
-        trips.forEachIndexed { index, trip ->
-            trip.stops.forEachIndexed { position, stop -> calls[stop] += Call(index, position, trip.times[position]) }
-        }
-        calls.forEach { it.sortBy(Call::time) }
-    }
-
-    /** The other platforms of each stop's station: its stops near this one. */
-    private val platforms: List<List<Int>> = List(stops.size) { ArrayList<Int>() }.also { platforms ->
-        stops.indices.groupBy { stops[it].station }.values.forEach { station ->
-            for (a in station) for (b in station) if (a != b && isNear(stops[a].gps, stops[b].gps)) platforms[a] += b
-        }
+        return OfflineCandidate(
+            parts = parts,
+            rides = rides,
+            dayRides = dayRides,
+            zones = zones,
+            departureSeconds = (parts.first().startDeparture.epochSecond - dayStart.epochSecond).toInt(),
+            arrivalSeconds = (parts.last().endArrival.epochSecond - dayStart.epochSecond).toInt(),
+            walkSeconds = walkSeconds,
+            startsAtPoint = (legs.first() as? Leg.Walk)?.from?.let { it < 0 } == true,
+            endsAtPoint = (legs.last() as? Leg.Walk)?.to?.let { it < 0 } == true,
+        )
     }
 
     /**
-     * [CANDIDATES] departures from [origins] at or after [start], soonest first, each get their fastest journey to
-     * [destinations] for each number of rides; about [WANTED_JOURNEYS] that no other one beats are returned in
-     * candidate order.
+     * The whole way on foot from or to a place, when the walk limit allows it; from or to named stops, to the nearest
+     * one. None between two named stops, as on iOS.
      */
-    suspend fun search(origins: Set<Int>, destinations: Set<Int>, start: Int): List<List<Leg>> {
-        val isDestination = BooleanArray(stops.size).also { destinations.forEach { stop -> it[stop] = true } }
-        // Nothing leaves a destination: the stops around Suché mýto include Hodžovo nám.
-        val candidates = origins.filterNot { isDestination[it] }
-            .flatMap { stop -> calls[stop].drop(firstAtOrAfter(stop, start)).map { stop to it.time } }
-            .distinct()
-            .sortedBy { it.second }
-        val best = IntArray(stops.size)
-        val journeys = ArrayList<List<Leg>>()
-        // Unlike iOS, departures from a stop until the first journey found from it leaves are skipped: they find
-        // the same journeys again.
-        val leaves = HashMap<Int, Int>()
-        var searched = 0
-        for ((stop, time) in candidates) {
-            if (time <= (leaves[stop] ?: Int.MIN_VALUE)) continue
-            if (searched++ == CANDIDATES) break
-            val found = fastestJourneys(stop, time, isDestination, best)
-            if (found.isEmpty()) continue
-            leaves[stop] = found.minOf { it.filterIsInstance<Leg.Ride>().departure }
-            for (journey in found) {
-                // Unlike iOS, a journey leaving no later, arriving no sooner (to the shown minute) and riding no less
-                // than another is dropped (repeats too), so a bus ride to catch the same tram does not crowd out
-                // boarding it at the next platform.
-                if (journeys.any { beats(it, journey) }) continue
-                journeys.removeAll { beats(journey, it) }
-                journeys += journey
-            }
-            if (journeys.size >= WANTED_JOURNEYS) break
+    private fun wholeWalk(origin: ResolvedEnd, destination: ResolvedEnd): WholeWalk? {
+        // Platforms within the minimum walk all take as long: the nearest by distance.
+        fun nearest(end: ResolvedEnd, place: Place, named: List<Int>): Endpoint? = end.endpoints.filter { it.stop in named }
+            .minWithOrNull(compareBy({ haversineMeters(place.lat, place.lon, stops[it.stop].lat, stops[it.stop].lon) }, { it.stop }))
+        fun stopEnd(stop: Int) = stops[stop].let { WalkEnd(it.name, it.platform, it.gps) }
+        fun placeEnd(place: Place) = WalkEnd(place.name, null, place.gps)
+        val walk = when {
+            origin.place != null && destination.place != null -> WholeWalk(
+                placeEnd(origin.place),
+                placeEnd(destination.place),
+                OfflineWalk.seconds(haversineMeters(origin.place.lat, origin.place.lon, destination.place.lat, destination.place.lon)),
+            )
+            origin.place != null -> nearest(origin, origin.place, destination.named)
+                ?.let { WholeWalk(placeEnd(origin.place), stopEnd(it.stop), it.walk) }
+            destination.place != null -> nearest(destination, destination.place, origin.named)
+                ?.let { WholeWalk(stopEnd(it.stop), placeEnd(destination.place), it.walk) }
+            else -> null
         }
-        return journeys
+        return walk?.takeIf { it.seconds <= network.footpaths.limitSeconds }
     }
 
-    private fun beats(a: List<Leg>, b: List<Leg>): Boolean {
-        val rides = a.filterIsInstance<Leg.Ride>()
-        val other = b.filterIsInstance<Leg.Ride>()
-        return minute(rides.departure) >= minute(other.departure) && minute(rides.arrival) <= minute(other.arrival) &&
-            rides.size <= other.size
+    /** The whole walk as a journey, leaving at the requested time, or arriving by it. */
+    private fun walkJourney(walk: WholeWalk, date: Instant, arrival: Boolean): OfflineCandidate {
+        val seconds = walk.seconds
+        val leaves = if (arrival) date.minusSeconds(seconds.toLong()) else date
+        val dayStart = serviceDayStart(date.atZone(BRATISLAVA).toLocalDate())
+        val part = Part(
+            startStopName = walk.start.name,
+            endStopName = walk.end.name,
+            startStopCode = walk.start.code,
+            endStopCode = walk.end.code,
+            startDeparture = leaves,
+            endArrival = leaves.plusSeconds(seconds.toLong()),
+            routeType = ROUTE_TYPE_WALK,
+            tripHeadsign = null,
+            routeShortName = null,
+            startStopGps = walk.start.gps,
+            endStopGps = walk.end.gps,
+        )
+        val departure = (leaves.epochSecond - dayStart.epochSecond).toInt()
+        return OfflineCandidate(listOf(part), emptyList(), emptyList(), emptySet(), departure, departure + seconds, seconds)
     }
 
-    /** The minute [time] shows as, still ordered as the search's times: [reversed] ones are negated, so round up. */
-    private fun minute(time: Int): Int = if (reversed) -Math.floorDiv(-time, MINUTE) else Math.floorDiv(time, MINUTE)
-
-    private val List<Leg.Ride>.departure get() = first().let { trips[it.trip].times[it.board] }
-    private val List<Leg.Ride>.arrival get() = last().let { trips[it.trip].times[it.alight] }
-
-    /**
-     * Breadth first by rides: every trip leaving the reached stops within [MAX_WAIT] (after a ride also from the
-     * station's other platforms, a minute later) improves the best arrival at its later stops; a ride ending at the
-     * station it started from is none. Each number of rides that reaches a destination at least a minute sooner than
-     * the last journey added adds that journey, fewest rides first; nothing reached at or after the soonest arrival
-     * yet is followed further.
-     */
-    private suspend fun fastestJourneys(start: Int, time: Int, isDestination: BooleanArray, best: IntArray): List<List<Leg>> {
-        best.fill(Int.MAX_VALUE)
-        var labels = listOf(Label(null, null, null, start, time))
-        var soonest = Int.MAX_VALUE
-        var added = Int.MAX_VALUE
-        val journeys = ArrayList<List<Leg>>()
-        for (leg in 1..maxLegs) {
-            // One label per stop: a later improvement always arrives earlier, so it replaces the earlier one.
-            val next = LinkedHashMap<Int, Label>()
-            var arrived: Label? = null
-            for (label in labels) {
-                currentCoroutineContext().ensureActive()
-                if (label.time >= soonest) continue
-                val lastTrip = label.ride?.trip ?: -1
-                val walks = if (label.ride != null && walkTransfers) {
-                    platforms[label.stop].map { Leg.Walk(label.stop, it, label.time) }
-                } else {
-                    emptyList()
-                }
-                for (walk in listOf(null) + walks) {
-                    val boardStop = walk?.to ?: label.stop
-                    val boardTime = if (walk == null) label.time else label.time + PLATFORM_WALK_SECONDS
-                    val stopCalls = calls[boardStop]
-                    for (index in firstAtOrAfter(boardStop, boardTime) until stopCalls.size) {
-                        val call = stopCalls[index]
-                        if (call.time > boardTime + MAX_WAIT || call.time >= soonest) break
-                        if (call.trip == lastTrip) continue
-                        val trip = trips[call.trip]
-                        for (position in call.position + 1 until trip.stops.size) {
-                            val arrival = trip.times[position]
-                            if (arrival >= soonest) break
-                            val stop = trip.stops[position]
-                            if (arrival >= best[stop]) continue
-                            // No ride within a station, like 69 from one Avion Shop. Park platform to another.
-                            if (stop == boardStop || stop in platforms[boardStop]) continue
-                            best[stop] = arrival
-                            val reached = Label(label, walk, Leg.Ride(call.trip, call.position, position), stop, arrival)
-                            if (isDestination[stop]) {
-                                soonest = arrival
-                                arrived = reached
-                            } else if (leg < maxLegs) {
-                                next[stop] = reached
-                            }
-                        }
-                    }
-                }
-            }
-            // A minute sooner at least: seconds sooner would look like the same journey with more rides.
-            arrived?.takeIf { it.time <= added - MINUTE }?.let {
-                journeys += it.legs()
-                added = it.time
-            }
-            if (next.isEmpty()) break
-            labels = next.values.toList()
+    /** The candidate's parts, each ride's with its stops from boarding to alighting and its low-floor flag. */
+    private fun withStops(candidate: OfflineCandidate, stopIds: ImhdStopIds): List<Part> {
+        val rides = candidate.dayRides.iterator()
+        return candidate.parts.map { part ->
+            if (part.isWalk || !rides.hasNext()) return@map part
+            val dayRide = rides.next()
+            val ride = dayRide.ride
+            val route = dayRide.day.routes[ride.route]
+            val row = ride.trip * route.stops.size
+            part.copy(
+                lowFloor = dayRide.day.trips[route.trips[ride.trip]].lowFloor,
+                stops = (ride.board..ride.alight).map { position ->
+                    val stop = stops[route.stops[position]]
+                    // When the trip leaves each stop, and when it arrives at the last one.
+                    val seconds = if (position == ride.alight) route.arrivals[row + position] else route.departures[row + position]
+                    PartStop(
+                        name = stop.name,
+                        platform = stop.platform,
+                        time = dayRide.day.dayStart.plusSeconds(seconds.toLong()),
+                        gps = stop.gps,
+                        zone = stop.zone,
+                        isRequestStop = route.requestStops[row + position],
+                        stopId = stopIds.of(stop.name, stop.platform),
+                    )
+                },
+            )
         }
-        return journeys
     }
+}
 
-    /** Index of the first call at [stop] at or after [time]. */
-    private fun firstAtOrAfter(stop: Int, time: Int): Int =
-        // The comparison never says "equal", so binarySearch returns -(insertion point) - 1.
-        -(calls[stop].binarySearch { if (it.time < time) -1 else 1 } + 1)
+/** The stops list's ids by name. */
+private class ImhdStopIds(stops: List<Stop>) {
+    private val byName = stops.filter { it.id > 0 }.groupBy { it.name }
+
+    /** The stop with that name, preferring one with the platform; regional names carry a "Bratislava, " the list's lack. */
+    fun of(name: String, platform: String?): Int? {
+        val named = byName[name] ?: byName[name.replace("Bratislava, ", "")] ?: return null
+        return (named.firstOrNull { stop -> stop.platform_labels?.any { it.label == platform } == true } ?: named.first()).id
+    }
 }
