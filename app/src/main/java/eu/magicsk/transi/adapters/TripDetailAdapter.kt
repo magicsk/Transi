@@ -77,7 +77,6 @@ import eu.magicsk.transi.data.models.zoneChanges
 import eu.magicsk.transi.data.models.zoneNames
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.databinding.TripDetailAlternativeBinding
-import eu.magicsk.transi.databinding.TripDetailStepBinding
 import eu.magicsk.transi.databinding.TripDetailSummaryBinding
 import eu.magicsk.transi.databinding.TripDetailTimelineBinding
 import eu.magicsk.transi.repository.ScheduledTrips
@@ -119,7 +118,7 @@ fun FlexboxLayout.addLineBadges(lines: List<String>) {
     }
 }
 
-/** A row of the trip detail sheet: the summary, then the steps, then each ride's stops (iOS TripDetailSheet). */
+/** A row of the trip detail sheet: the summary, then the steps with every stop in one list (iOS TripDetailSheet). */
 sealed interface TripDetailRow {
     data class Summary(
         val journey: Journey,
@@ -131,12 +130,8 @@ sealed interface TripDetailRow {
 
     data class Header(@StringRes val title: Int) : TripDetailRow
 
-    /** [current]: the followed trip's step. */
-    data class Ride(val index: Int, val part: Part, val delay: Int?, val current: Boolean = false) : TripDetailRow
-
-    /** A walk in the steps or, with [timeline], in the stops; [ride] is the part it leads to. */
+    /** A walk; [ride] is the part it leads to. [current], here and on a ride's boarding: the followed trip's step. */
     data class Walk(
-        val timeline: Boolean,
         val minutes: Int,
         val first: Part,
         val last: Part,
@@ -146,8 +141,8 @@ sealed interface TripDetailRow {
         val current: Boolean = false,
     ) : TripDetailRow
 
-    data class Change(val timeline: Boolean, val to: Int, val ride: Part, val buffer: TransferBuffer?, val current: Boolean = false) : TripDetailRow
-    data class Board(val index: Int, val part: Part, val stop: PartStop, val delay: Int?) : TripDetailRow
+    data class Change(val to: Int, val ride: Part, val buffer: TransferBuffer?, val current: Boolean = false) : TripDetailRow
+    data class Board(val index: Int, val part: Part, val stop: PartStop, val delay: Int?, val current: Boolean = false) : TripDetailRow
     data class StopsLoading(val index: Int, val line: String) : TripDetailRow
     data class StopsFailed(val index: Int, val line: String) : TripDetailRow
     data class Collapse(val index: Int, val line: String, val count: Int, val minutes: Int, val expanded: Boolean) : TripDetailRow
@@ -160,7 +155,7 @@ sealed interface TripDetailRow {
 /** The followed trip's step. */
 private val TripDetailRow.isCurrent
     get() = when (this) {
-        is TripDetailRow.Ride -> current
+        is TripDetailRow.Board -> current
         is TripDetailRow.Walk -> current
         is TripDetailRow.Change -> current
         else -> false
@@ -174,15 +169,14 @@ fun tripDetailRows(state: TripDetailState, coverage: TicketCoverage, notificatio
     val buffers = journey.transferBuffers(delays)
     val steps = journey.steps
     val current = state.followed?.progress?.step(journey)
-    fun walk(step: JourneyStep.Walk, timeline: Boolean) = TripDetailRow.Walk(
-        timeline,
+    fun walk(step: JourneyStep.Walk) = TripDetailRow.Walk(
         step.parts.sumOf { parts[it].minutes },
         parts[step.parts.first()],
         parts[step.parts.last()],
         step.to?.let(parts::get),
         step.to?.let(buffers::get),
         step.to?.let { MapFocus.Change(it) } ?: MapFocus.Leg(step.parts.first()),
-        current = !timeline && step == current,
+        current = step == current,
     )
 
     val arrived = journey.hasArrived(state.now, delays)
@@ -197,14 +191,6 @@ fun tripDetailRows(state: TripDetailState, coverage: TicketCoverage, notificatio
     val trip = TripControls(state.followed, action, state.scheduled, notificationsOn)
     val rows = mutableListOf<TripDetailRow>(TripDetailRow.Summary(journey, delays, coverage, arrived, trip))
     rows += TripDetailRow.Header(R.string.trip_detail_steps)
-    steps.mapTo(rows) { step ->
-        when (step) {
-            is JourneyStep.Ride -> TripDetailRow.Ride(step.index, parts[step.index], delays[step.index], step == current)
-            is JourneyStep.Walk -> walk(step, timeline = false)
-            is JourneyStep.Change -> TripDetailRow.Change(false, step.to, parts[step.to], buffers[step.to], step == current)
-        }
-    }
-    rows += TripDetailRow.Header(R.string.trip_detail_stops)
     steps.forEach { step ->
         when (step) {
             is JourneyStep.Ride -> {
@@ -214,7 +200,7 @@ fun tripDetailRows(state: TripDetailState, coverage: TicketCoverage, notificatio
                 val stops = part.legStops
                 val delay = delays[index]
                 val isExpanded = index in state.expanded
-                rows += TripDetailRow.Board(index, part, stops.first(), delay)
+                rows += TripDetailRow.Board(index, part, stops.first(), delay, step == current)
                 when (state.stopsState[index]) {
                     StopsState.LOADING -> rows += TripDetailRow.StopsLoading(index, line)
                     StopsState.FAILED -> rows += TripDetailRow.StopsFailed(index, line)
@@ -231,14 +217,14 @@ fun tripDetailRows(state: TripDetailState, coverage: TicketCoverage, notificatio
                 rows += TripDetailRow.Alight(index, line, stops.last(), delay, isLast = step == steps.last())
             }
             is JourneyStep.Walk -> {
-                rows += walk(step, timeline = true)
+                rows += walk(step)
                 if (step.to == null) {
                     // As on the trip Live Activity, the walk ends as late as the last vehicle.
                     val lastRide = parts.indexOfLast { !it.isWalk }.takeIf { it >= 0 }
                     rows += TripDetailRow.Arrive(parts[step.parts.last()], lastRide?.let(delays::get))
                 }
             }
-            is JourneyStep.Change -> rows += TripDetailRow.Change(true, step.to, parts[step.to], buffers[step.to])
+            is JourneyStep.Change -> rows += TripDetailRow.Change(step.to, parts[step.to], buffers[step.to], step == current)
         }
     }
     return rows
@@ -263,7 +249,6 @@ class TripDetailAdapter(
 ) : ListAdapter<TripDetailRow, RecyclerView.ViewHolder>(TripDetailRowDiff) {
     class SummaryHolder(val binding: TripDetailSummaryBinding) : RecyclerView.ViewHolder(binding.root)
     class HeaderHolder(val text: TextView) : RecyclerView.ViewHolder(text)
-    class StepHolder(val binding: TripDetailStepBinding) : RecyclerView.ViewHolder(binding.root)
 
     /** Lines the time column and the rail's node up with the first line of the content, however it wraps. */
     class TimelineHolder(val binding: TripDetailTimelineBinding) : RecyclerView.ViewHolder(binding.root) {
@@ -286,12 +271,11 @@ class TripDetailAdapter(
         }
     }
 
-    override fun getItemViewType(position: Int) = when (val row = getItem(position)) {
+    override fun getItemViewType(position: Int) = when (getItem(position)) {
         is TripDetailRow.Summary -> SUMMARY
         is TripDetailRow.Header -> HEADER
-        is TripDetailRow.Ride -> STEP_RIDE
-        is TripDetailRow.Walk -> if (row.timeline) TIMELINE_WALK else STEP_WALK
-        is TripDetailRow.Change -> if (row.timeline) TIMELINE_CHANGE else STEP_CHANGE
+        is TripDetailRow.Walk -> TIMELINE_WALK
+        is TripDetailRow.Change -> TIMELINE_CHANGE
         // Each kind of timeline row keeps its own holders, so none inherits another's badge or styling.
         is TripDetailRow.Board -> TIMELINE_BOARD
         is TripDetailRow.StopsLoading -> TIMELINE_LOADING
@@ -310,7 +294,6 @@ class TripDetailAdapter(
             HEADER -> HeaderHolder(inflater.inflate(R.layout.trip_detail_header, parent, false) as TextView).also {
                 ViewCompat.setAccessibilityHeading(it.text, true)
             }
-            STEP_RIDE, STEP_WALK, STEP_CHANGE -> StepHolder(TripDetailStepBinding.inflate(inflater, parent, false))
             else -> TimelineHolder(TripDetailTimelineBinding.inflate(inflater, parent, false))
         }
     }
@@ -320,7 +303,6 @@ class TripDetailAdapter(
         when (holder) {
             is SummaryHolder -> bindSummary(holder.binding, getItem(position) as TripDetailRow.Summary, texts)
             is HeaderHolder -> holder.text.setText((getItem(position) as TripDetailRow.Header).title)
-            is StepHolder -> bindStep(holder.binding, getItem(position), texts)
             is TimelineHolder -> bindTimeline(holder.binding, getItem(position), texts)
         }
         applyEdges(holder, position)
@@ -336,7 +318,7 @@ class TripDetailAdapter(
         notifyItemRangeChanged(0, currentList.size, EDGES)
     }
 
-    /** Rows between two headers share a card: rounded at its ends, steps divided. */
+    /** Rows between two headers share a card, rounded at its ends. */
     private fun applyEdges(holder: RecyclerView.ViewHolder, position: Int) {
         if (holder is HeaderHolder) return
         val view = holder.itemView
@@ -359,7 +341,6 @@ class TripDetailAdapter(
             )
         }
         view.clipToOutline = true
-        if (holder is StepHolder) holder.binding.stepDivider.isVisible = !first
     }
 
     private fun bindSummary(b: TripDetailSummaryBinding, row: TripDetailRow.Summary, texts: Texts) {
@@ -673,58 +654,6 @@ class TripDetailAdapter(
         })
     }
 
-    private fun bindStep(b: TripDetailStepBinding, row: TripDetailRow, texts: Texts) {
-        val context = b.root.context
-        val size = b.stepDetail.textSize
-        b.stepBadge.isVisible = row is TripDetailRow.Ride
-        b.stepIcon.isVisible = row !is TripDetailRow.Ride
-        b.stepSecondary.isVisible = row is TripDetailRow.Ride
-        b.stepTitle.typeface = if (row is TripDetailRow.Ride) ResourcesCompat.getFont(context, R.font.roboto_bold) else Typeface.DEFAULT
-        texts.delay(b.stepDelay, (row as? TripDetailRow.Ride)?.delay)
-        val (focus, action) = when (row) {
-            is TripDetailRow.Ride -> {
-                val part = row.part
-                customizeLineText(b.stepBadge, part.routeShortName ?: "?", context, context.resources)
-                b.stepTitle.text = part.tripHeadsign.orEmpty()
-                b.stepDetail.isVisible = true
-                b.stepDetail.setTextColor(MaterialColors.getColor(b.stepDetail, com.google.android.material.R.attr.colorOnSurface))
-                b.stepDetail.setCompoundDrawablesRelative(null, null, null, null)
-                b.stepDetail.text = TextUtils.expandTemplate(
-                    context.getText(R.string.trip_detail_route),
-                    texts.stop(part.startStopName, part.startStopCode, size),
-                    texts.stop(part.endStopName, part.endStopCode, size),
-                )
-                val stopCount = (part.stops?.size ?: 0) - 2
-                b.stepSecondary.text = TextUtils.concat(
-                    TextUtils.expandTemplate(
-                        context.getText(R.string.trip_detail_time_range), texts.time(part.startDeparture, row.delay), texts.time(part.endArrival, row.delay),
-                    ),
-                    if (stopCount > 0) context.resources.getQuantityString(R.plurals.trip_detail_stop_count, stopCount, stopCount) else "",
-                )
-                b.root.contentDescription = texts.rideSpoken(part, row.delay)
-                MapFocus.Leg(row.index) to R.string.trip_detail_leg_action
-            }
-            is TripDetailRow.Walk -> {
-                b.stepIcon.setImageResource(R.drawable.ic_directions_walk)
-                b.stepTitle.text = texts.walk(row, b.stepTitle.textSize)
-                texts.buffer(b.stepDetail, row.buffer)
-                b.root.contentDescription = listOfNotNull(b.stepTitle.text, b.stepDetail.text.takeIf { row.buffer != null }).joinToString(", ")
-                row.focus to R.string.trip_detail_walk_action
-            }
-            is TripDetailRow.Change -> {
-                b.stepIcon.setImageResource(R.drawable.ic_swap_vert)
-                b.stepTitle.text = texts.change(row.ride, b.stepTitle.textSize)
-                texts.buffer(b.stepDetail, row.buffer)
-                b.root.contentDescription = listOfNotNull(b.stepTitle.text, b.stepDetail.text.takeIf { row.buffer != null }).joinToString(", ")
-                MapFocus.Change(row.to) to R.string.trip_detail_change_action
-            }
-            else -> return
-        }
-        b.root.setOnClickListener { onFocus(focus) }
-        ViewCompat.replaceAccessibilityAction(b.root, AccessibilityActionCompat.ACTION_CLICK, context.getString(action), null)
-        ViewCompat.setStateDescription(b.root, if (row.isCurrent) context.getString(R.string.trip_current_step) else null)
-    }
-
     private fun bindTimeline(b: TripDetailTimelineBinding, row: TripDetailRow, texts: Texts) {
         val context = b.root.context
         val dark = isDarkTheme(context.resources)
@@ -753,14 +682,14 @@ class TripDetailAdapter(
         ViewCompat.replaceAccessibilityAction(b.root, AccessibilityActionCompat.ACTION_CLICK, null, null)
         setTime(b, null, null)
 
-        // A row that shows its stop on the map when its position is known.
-        fun tappable(gps: StopGps?) {
-            gps ?: return
-            b.root.setOnClickListener { onFocus(MapFocus.StopAt(gps)) }
-            ViewCompat.replaceAccessibilityAction(
-                b.root, AccessibilityActionCompat.ACTION_CLICK, context.getString(R.string.trip_detail_stop_action), null,
-            )
+        // A row that shows its stop, leg, walk or change on the map; a stop's only when its position is known.
+        fun tappable(focus: MapFocus?, @StringRes action: Int = R.string.trip_detail_stop_action) {
+            focus ?: return
+            b.root.setOnClickListener { onFocus(focus) }
+            ViewCompat.replaceAccessibilityAction(b.root, AccessibilityActionCompat.ACTION_CLICK, context.getString(action), null)
         }
+        fun tappable(gps: StopGps?) = tappable(gps?.let(MapFocus::StopAt))
+        if (row.isCurrent) ViewCompat.setStateDescription(b.root, context.getString(R.string.trip_current_step))
 
         when (row) {
             is TripDetailRow.Board -> {
@@ -778,7 +707,7 @@ class TripDetailAdapter(
                 b.root.contentDescription = context.getString(
                     R.string.trip_detail_board_spoken, line, row.part.tripHeadsign.orEmpty(), texts.spokenTime(row.stop.time, row.delay), row.stop.name,
                 ) + context.platformSpoken(row.stop.platform) + texts.delaySpoken(row.delay)
-                tappable(row.stop.gps)
+                tappable(MapFocus.Leg(row.index), R.string.trip_detail_leg_action)
             }
             is TripDetailRow.StopsLoading -> {
                 val color = lineColor(row.line)
@@ -860,13 +789,16 @@ class TripDetailAdapter(
                 b.timelineDetail.text = texts.walk(row, size)
                 texts.buffer(b.timelineBuffer, row.buffer)
                 b.root.contentDescription = listOfNotNull(b.timelineDetail.text, b.timelineBuffer.text.takeIf { row.buffer != null }).joinToString(", ")
+                tappable(row.focus, R.string.trip_detail_walk_action)
             }
             is TripDetailRow.Change -> {
                 b.timelineRail.set(null, null, TimelineRailView.Node.WALK, ContextCompat.getColor(context, R.color.table_grey))
                 b.timelineDetail.setTextColor(primary)
-                b.timelineDetail.text = texts.change(row.ride, size)
+                // The rows around it name the stop.
+                b.timelineDetail.setText(R.string.trip_detail_change)
                 texts.buffer(b.timelineBuffer, row.buffer)
                 b.root.contentDescription = listOfNotNull(b.timelineDetail.text, b.timelineBuffer.text.takeIf { row.buffer != null }).joinToString(", ")
+                tappable(MapFocus.Change(row.to), R.string.trip_detail_change_action)
             }
             is TripDetailRow.Arrive -> {
                 val grey = ContextCompat.getColor(context, R.color.table_grey)
@@ -896,9 +828,6 @@ class TripDetailAdapter(
     private companion object {
         const val SUMMARY = 0
         const val HEADER = 1
-        const val STEP_RIDE = 2
-        const val STEP_WALK = 3
-        const val STEP_CHANGE = 4
         const val TIMELINE_BOARD = 5
         const val TIMELINE_LOADING = 6
         const val TIMELINE_FAILED = 7
@@ -976,18 +905,6 @@ private class Texts(view: View) {
         view.setTextColor(ContextCompat.getColor(context, delayColor(minutes, "online")))
     }
 
-    fun rideSpoken(part: Part, delay: Int?): String {
-        val stopCount = (part.stops?.size ?: 0) - 2
-        return context.getString(
-            R.string.trip_detail_ride_spoken, part.routeShortName.orEmpty(), part.tripHeadsign.orEmpty(),
-            spokenTime(part.startDeparture, delay), part.startStopName.orEmpty(),
-        ) + context.platformSpoken(part.startStopCode) +
-            context.getString(R.string.trip_detail_arrives_spoken, spokenTime(part.endArrival, delay), part.endStopName.orEmpty()) +
-            context.platformSpoken(part.endStopCode) +
-            (if (stopCount > 0) context.resources.getQuantityString(R.plurals.trip_detail_stops_spoken, stopCount, stopCount) else "") +
-            delaySpoken(delay)
-    }
-
     /** "Walk N min to platform X" within a station, else "Walk N min to {stop}" and its platform. */
     fun walk(row: TripDetailRow.Walk, textSize: Float): CharSequence {
         val name = row.ride?.startStopName ?: row.last.endStopName.orEmpty()
@@ -997,9 +914,6 @@ private class Texts(view: View) {
         }
         return TextUtils.concat(context.getString(R.string.trip_detail_walk_to, row.minutes, name), platform(platform, textSize))
     }
-
-    fun change(ride: Part, textSize: Float): CharSequence =
-        TextUtils.concat(context.getString(R.string.trip_detail_change_at, ride.startStopName.orEmpty()), platform(ride.startStopCode, textSize))
 
     /** The time to spare at a change: a warning when tight (orange) or likely missed (red). */
     fun buffer(view: TextView, buffer: TransferBuffer?) {
@@ -1028,9 +942,8 @@ private object TripDetailRowDiff : DiffUtil.ItemCallback<TripDetailRow>() {
     private fun TripDetailRow.key(): Any = when (this) {
         is TripDetailRow.Summary -> 0
         is TripDetailRow.Header -> title
-        is TripDetailRow.Ride -> index
-        is TripDetailRow.Walk -> listOf(timeline, focus)
-        is TripDetailRow.Change -> listOf(timeline, to)
+        is TripDetailRow.Walk -> focus
+        is TripDetailRow.Change -> to
         is TripDetailRow.Board -> index
         is TripDetailRow.StopsLoading -> index
         is TripDetailRow.StopsFailed -> index

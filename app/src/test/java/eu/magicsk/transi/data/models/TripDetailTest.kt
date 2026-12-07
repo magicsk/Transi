@@ -270,7 +270,7 @@ class TripDetailTest {
     fun sheetRowsFollowTheStepsAndStops() {
         val rows = tripDetailRows(TripDetailState(iJourney, expanded = setOf(0)), TicketCoverage.Unknown, notificationsOn = true)
         assertTrue(rows.first() is TripDetailRow.Summary)
-        val timeline = rows.dropWhile { it != TripDetailRow.Header(R.string.trip_detail_stops) }.drop(1)
+        val timeline = rows.dropWhile { it != TripDetailRow.Header(R.string.trip_detail_steps) }.drop(1)
         val firstRide = timeline.takeWhile { it !is TripDetailRow.Alight }
         assertEquals(TripDetailRow.Collapse(0, "72", 14, 18, expanded = true), firstRide[1])
         assertEquals("The zone border before the stop in the new zone", ZoneChange(4, "101", "100"), (firstRide[5] as TripDetailRow.Zone).change)

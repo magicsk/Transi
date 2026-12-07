@@ -22,18 +22,11 @@
 
     <!-- Sections -->
     <string name="trip_detail_steps">Steps</string>
-    <string name="trip_detail_stops">Stops</string>
 
-    <!-- Steps -->
-    <!-- "16:04 – 16:31", then " · 18 stops". -->
-    <string name="trip_detail_time_range">^1 – ^2</string>
-    <plurals name="trip_detail_stop_count">
-        <item quantity="one">" · %d stop"</item>
-        <item quantity="other">" · %d stops"</item>
-    </plurals>
+    <!-- Steps, with every stop -->
     <string name="trip_detail_walk_to">Walk %1$d min to %2$s</string>
     <string name="trip_detail_walk_to_platform">Walk %1$d min to platform %2$s</string>
-    <string name="trip_detail_change_at">Change at %s</string>
+    <string name="trip_detail_change">Change</string>
     <string name="trip_detail_spare">%d min to spare</string>
     <string name="trip_detail_tight">Tight change: %d min to spare</string>
     <string name="trip_detail_missed">Likely missed by %d min</string>
@@ -42,7 +35,6 @@
     <string name="trip_detail_change_action">Show this change on the map</string>
     <string name="trip_detail_stop_action">Show this stop on the map</string>
 
-    <!-- Stops timeline -->
     <string name="trip_detail_to">to %s</string>
     <string name="trip_detail_loading_stops">Loading stops</string>
     <string name="trip_detail_stops_failed">Couldn\'t load the stops</string>
@@ -72,12 +64,6 @@
         <item quantity="one">, %d minute early</item>
         <item quantity="other">, %d minutes early</item>
     </plurals>
-    <plurals name="trip_detail_stops_spoken">
-        <item quantity="one">, %d stop</item>
-        <item quantity="other">, %d stops</item>
-    </plurals>
-    <string name="trip_detail_ride_spoken">Line %1$s to %2$s, departs %3$s from %4$s</string>
-    <string name="trip_detail_arrives_spoken">, arrives %1$s at %2$s</string>
     <string name="trip_detail_board_spoken">Board line %1$s to %2$s at %3$s from %4$s</string>
     <string name="trip_detail_stop_spoken">%1$s, %2$s</string>
     <string name="trip_detail_get_off_spoken">Get off at %1$s at %2$s</string>
