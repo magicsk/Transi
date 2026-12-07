@@ -7,7 +7,8 @@ import javax.inject.Singleton
 
 /**
  * The IDS BK session token shared by the table, the trip planner and the timetables (iOS getSessionToken): fetched on
- * first use, kept for the app run, and fetched again by the next caller after a failed startup request.
+ * first use, kept until the server refuses a request sent in it, and fetched again by the next caller after a failed
+ * startup request.
  */
 @Singleton
 class IdsbkSession @Inject constructor(private val repository: DataRepository) {
@@ -17,6 +18,10 @@ class IdsbkSession @Inject constructor(private val repository: DataRepository) {
     /** Finished startup requests; set after [cached]. */
     @Volatile
     private var attempts = 0
+
+    init {
+        repository.onSessionRejected = ::invalidate
+    }
 
     /** Null when the request failed. Callers that arrive while it runs share it and its result. */
     suspend fun token(): String? {
@@ -32,5 +37,13 @@ class IdsbkSession @Inject constructor(private val repository: DataRepository) {
                 }
             }
         }
+    }
+
+    /**
+     * Drops [token] once the server refused a request sent in it, so the next caller starts a new session. A token
+     * already replaced is left alone. Safe from any thread: [cached] only changes from null to a token under the lock.
+     */
+    fun invalidate(token: String) {
+        if (cached == token) cached = null
     }
 }
