@@ -27,36 +27,28 @@ import eu.magicsk.transi.repository.DataRepository
 import eu.magicsk.transi.repository.IdsbkSession
 import eu.magicsk.transi.data.models.ServerTripAnswer
 import eu.magicsk.transi.timetable.OfflineRoutingEngine
-import eu.magicsk.transi.timetable.TimetableDatabase
+import eu.magicsk.transi.timetable.OfflineNextPage
 import eu.magicsk.transi.util.PlannerAnswer
 import eu.magicsk.transi.util.PlannerEnd
 import eu.magicsk.transi.util.plannerEnd
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.util.nextPlannedDate
+import eu.magicsk.transi.util.mergePlannedJourneys
+import eu.magicsk.transi.util.onlineJourneys
 import eu.magicsk.transi.util.planFirstPage
 import eu.magicsk.transi.util.serverTripQuery
-import eu.magicsk.transi.util.withTimeToChange
 import eu.magicsk.transi.util.FetchSource
 import eu.magicsk.transi.util.PagingDates
 import eu.magicsk.transi.util.Prefs
-import eu.magicsk.transi.util.cepoDate
 import eu.magicsk.transi.util.favoriteStopIds
-import eu.magicsk.transi.util.clock
 import eu.magicsk.transi.util.intPref
 import eu.magicsk.transi.util.isActualLocation
-import eu.magicsk.transi.util.mapCepoJourneys
-import eu.magicsk.transi.util.mapRaptorJourneys
 import eu.magicsk.transi.util.mergeJourneys
 import eu.magicsk.transi.util.nearest
 import eu.magicsk.transi.util.nextPagingDates
 import eu.magicsk.transi.util.pagingDatesFor
-import eu.magicsk.transi.util.hasRaptorApi
-import eu.magicsk.transi.util.raptorRequest
-import eu.magicsk.transi.util.raptorTrip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -93,7 +85,6 @@ class TripPlannerViewModel @Inject constructor(
     private val repository: DataRepository,
     private val idsbk: IdsbkSession,
     private val offlineRouting: OfflineRoutingEngine,
-    private val timetables: TimetableDatabase,
     private val savedStateHandle: SavedStateHandle,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
@@ -341,47 +332,27 @@ class TripPlannerViewModel @Inject constructor(
         val maxWalk = prefs.intPref(Prefs.TRIP_MAX_WALK_DURATION, Prefs.TRIP_MAX_WALK_DURATION_DEFAULT)
         val minChange = prefs.intPref(Prefs.TRIP_MIN_CHANGE_DURATION, Prefs.TRIP_MIN_CHANGE_DURATION_DEFAULT)
         val mode = search.arrivalDeparture
-        // TODO(offline router merge): the ported router takes the points of the actual location and places, and min_change.
-        suspend fun offline(date: Instant) = offlineRouting.plan(from.stop, to.stop, date, mode, maxTransfers, maxWalk)
+        // A next page continues the offline timetables' list where the last page ended ([OfflineJourneys.next]).
+        suspend fun offline(page: Instant?) = offlineRouting.search(
+            from.offlineEnd, to.offlineEnd, search.date, mode, maxTransfers, maxWalk, minChange, page?.let(::OfflineNextPage),
+            stopsSnapshot,
+        )?.let { PlannerAnswer.Planned(it.journeys, it.next.date) }
         suspend fun server(date: Instant, continuing: Boolean) =
             repository.planTripOnServer(serverTripQuery(from, to, date, mode, maxTransfers, maxWalk, minChange, continuing))
-        suspend fun online(withRaptor: Boolean, withImhd: Boolean): PlannerAnswer.Online = coroutineScope {
-            val raptorDate = if (source == FetchSource.INITIAL) search.date else paging.raptor ?: search.date
-            val imhdDate = if (source == FetchSource.INITIAL) search.date else paging.imhd ?: search.date
-            val raptor = async {
-                (if (withRaptor && hasRaptorApi) idsbk.token() else null)?.let {
-                    repository.raptorTrip(it, raptorRequest(from.stop.station_id, to.stop.station_id, raptorDate, mode, maxWalk, maxTransfers))
-                }
-            }
-            val imhd = async {
-                if (withImhd) {
-                    val arrival = mode == ArrivalDeparture.ARRIVAL
-                    repository.getTrip("g${from.stop.id}", "g${to.stop.id}", cepoDate(imhdDate), clock(imhdDate), arrival).data
-                } else {
-                    null
-                }
-            }
-            val raptorResponse = raptor.await()
-            val imhdResponse = imhd.await()
-            // Paging follows every I-API journey, also those left out for too little time to change.
-            withContext(Dispatchers.Default) {
-                val imhdJourneys = imhdResponse?.let { mapCepoJourneys(it, stopsSnapshot) }
-                PlannerAnswer.Online(
-                    raptorResponse != null,
-                    withTimeToChange(mapRaptorJourneys(raptorResponse?.journey.orEmpty()), minChange),
-                    imhdJourneys?.let { withTimeToChange(it, minChange) },
-                    imhdJourneys,
-                )
-            }
-        }
+        suspend fun online(withRaptor: Boolean, withImhd: Boolean) = onlineJourneys(
+            repository, idsbk, from.stop, to.stop,
+            raptorDate = if (source == FetchSource.INITIAL) search.date else paging.raptor ?: search.date,
+            imhdDate = if (source == FetchSource.INITIAL) search.date else paging.imhd ?: search.date,
+            mode, maxWalk, maxTransfers, minChange, stopsSnapshot, withRaptor, withImhd,
+        )
 
         viewModelScope.launch {
             val answer: PlannerAnswer? = when (source) {
                 FetchSource.INITIAL -> planFirstPage(
                     offlineFirst = offlineRouting.isReady && prefs.getBoolean(Prefs.OFFLINE_TRIP_PLANNER, false) &&
-                        timetables.isLatest && timetables.coversTrains(search.date),
+                        offlineRouting.isLatest && offlineRouting.coversTrains(search.date),
                     offlineReady = offlineRouting.isReady,
-                    offline = { offline(search.date) },
+                    offline = { offline(page = null) },
                     server = { server(search.date, continuing = false) },
                     online = { online(withRaptor = true, withImhd = true) },
                 )
@@ -393,7 +364,7 @@ class TripPlannerViewModel @Inject constructor(
                     (server(requireNotNull(plannedDate), continuing = true) as? ServerTripAnswer.Journeys)
                         ?.let { PlannerAnswer.Planned(it.journeys) }
                 } else {
-                    offline(requireNotNull(plannedDate))?.let(PlannerAnswer::Planned)
+                    offline(page = plannedDate)
                 }
             }
             if (fetchGeneration != generation) return@launch
@@ -409,7 +380,8 @@ class TripPlannerViewModel @Inject constructor(
             null -> emptyList()
             is PlannerAnswer.Planned -> {
                 paging = paging.copy(
-                    planned = nextPlannedDate(if (initial) current.date else plannedDate, answer.journeys, current.arrivalDeparture, !initial),
+                    planned = answer.next
+                        ?: nextPlannedDate(if (initial) current.date else plannedDate, answer.journeys, current.arrivalDeparture, !initial),
                 )
                 answer.journeys
             }
@@ -429,7 +401,10 @@ class TripPlannerViewModel @Inject constructor(
             }
             return
         }
-        val journeys = mergeJourneys(if (initial) emptyList() else current.journeys.orEmpty(), found)
+        val shown = if (initial) emptyList() else current.journeys.orEmpty()
+        // Arrive-by pages of our server and the offline timetables follow arrival order, so a later page lists below.
+        val journeys = if (answer is PlannerAnswer.Planned) mergePlannedJourneys(shown, found, current.arrivalDeparture)
+        else mergeJourneys(shown, found)
         setState { copy(journeys = journeys, loading = false, loadingMore = pagingSources.isNotEmpty(), error = null) }
         cacheJourneys(journeys)
     }

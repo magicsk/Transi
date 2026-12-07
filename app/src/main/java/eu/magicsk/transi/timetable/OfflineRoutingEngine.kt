@@ -82,6 +82,9 @@ data class OfflineNextPage(val date: Instant)
 class OfflineRoutingEngine @Inject constructor(private val database: TimetableDatabase) {
     val isReady: Boolean get() = database.isReady
 
+    /** Whether the open timetables are the newest ones the server lists; see [TimetableDatabase.isLatest]. */
+    val isLatest: Boolean get() = database.isLatest
+
     private val lock = Any()
     private var cache: TimetableCache? = null
 
