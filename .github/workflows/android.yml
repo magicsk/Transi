@@ -26,8 +26,7 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
     - name: Create local.properties
-      run: echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" > local.properties &&
-            echo "IDSBK_API_KEY=${{ secrets.IDSBK_API_KEY }}" >> local.properties &&
+      run: echo "IDSBK_API_KEY=${{ secrets.IDSBK_API_KEY }}" > local.properties &&
             echo "THUNDERFOREST_API_KEY=${{ secrets.THUNDERFOREST_API_KEY }}" >> local.properties &&
             echo "R_API_KEY=${{ secrets.R_API_KEY }}" >> local.properties &&
             echo "R_API_URL=${{ secrets.R_API_URL }}" >> local.properties
