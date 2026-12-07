@@ -1,0 +1,267 @@
+package eu.magicsk.transi.util
+
+import eu.magicsk.transi.adapters.tripPlannerPages
+import eu.magicsk.transi.data.models.ArrivalDeparture
+import eu.magicsk.transi.data.models.Journey
+import eu.magicsk.transi.data.models.Part
+import eu.magicsk.transi.data.models.RecentTripSearch
+import eu.magicsk.transi.data.models.ServerTripAnswer
+import eu.magicsk.transi.data.models.decodeServerTrip
+import eu.magicsk.transi.data.models.reopenedTime
+import eu.magicsk.transi.data.models.searchRunsAt
+import eu.magicsk.transi.data.remote.responses.Stop
+import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
+import eu.magicsk.transi.repository.dueRides
+import eu.magicsk.transi.view_models.TripPlannerState
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+/** Our server as the main planner, its backups, point ends, the New trip page and reopened "Now" searches. */
+class TripPlannerSourcesTest {
+    private fun part(start: String, end: String, line: String?, from: String, to: String, type: Int = 3) =
+        Part(from, to, null, null, Instant.parse(start), Instant.parse(end), type, null, line)
+
+    private fun journey(id: String, vararg parts: Part) = Journey(id, parts.toList(), null)
+
+    private fun stop(id: Int, lat: Double = 48.1, lng: Double = 17.1, stationId: Int = id + 1000) =
+        Stop(id, stationId, "Stop $id", "", "bus", 0, lat, lng, null)
+
+    private val currentLocation = Stop(0, 0, "Current location", "", "location", 0, 0.0, 0.0, null)
+    private val server = journey("s-1", part("2026-12-07T17:00:00Z", "2026-12-07T17:20:00Z", "72", "A", "B"))
+    private val offline = journey("o-1", part("2026-12-07T17:05:00Z", "2026-12-07T17:25:00Z", "72", "A", "B"))
+    private val raptor = journey("r-1", part("2026-12-07T17:10:00Z", "2026-12-07T17:30:00Z", "72", "A", "B"))
+
+    /** Runs [planFirstPage] with these answers, listing the sources asked in order. */
+    private fun plan(
+        offlineFirst: Boolean = false,
+        offlineReady: Boolean = false,
+        offlineAnswer: List<Journey>? = listOf(offline),
+        serverAnswer: ServerTripAnswer = ServerTripAnswer.Journeys(listOf(server)),
+        onlineAnswer: PlannerAnswer.Online = PlannerAnswer.Online(true, listOf(raptor), emptyList()),
+    ): Pair<PlannerAnswer, List<String>> {
+        val asked = mutableListOf<String>()
+        val answer = runBlocking {
+            planFirstPage(
+                offlineFirst, offlineReady,
+                offline = { asked += "offline"; offlineAnswer },
+                server = { asked += "server"; serverAnswer },
+                online = { asked += "online"; onlineAnswer },
+            )
+        }
+        return answer to asked
+    }
+
+    @Test
+    fun theOfflineTimetablesGoFirstWhenOnReadyLatestAndWithTrains() {
+        assertEquals(PlannerAnswer.Planned(listOf(offline)) to listOf("offline"), plan(offlineFirst = true, offlineReady = true))
+        assertEquals(
+            "Empty is their answer, as on iOS",
+            PlannerAnswer.Planned(emptyList()) to listOf("offline"),
+            plan(offlineFirst = true, offlineReady = true, offlineAnswer = emptyList()),
+        )
+        assertEquals(
+            "Without a stop they know, the server plans",
+            PlannerAnswer.Planned(listOf(server)) to listOf("offline", "server"),
+            plan(offlineFirst = true, offlineReady = true, offlineAnswer = null),
+        )
+    }
+
+    @Test
+    fun otherwiseOurServerPlans() {
+        assertEquals(PlannerAnswer.Planned(listOf(server)) to listOf("server"), plan(offlineReady = true))
+    }
+
+    @Test
+    fun aServerNotReachedHandsOverToTheOfflineTimetablesElseTheOnlinePlanners() {
+        assertEquals(
+            PlannerAnswer.Planned(listOf(offline)) to listOf("server", "offline"),
+            plan(offlineReady = true, serverAnswer = ServerTripAnswer.Unreachable),
+        )
+        val (answer, asked) = plan(offlineReady = false, serverAnswer = ServerTripAnswer.Unreachable)
+        assertEquals(listOf("server", "online"), asked)
+        assertEquals(listOf(raptor), (answer as PlannerAnswer.Online).raptor)
+    }
+
+    @Test
+    fun aServerThatCantPlanTheTripLeavesItToTheOnlinePlannersThenTheOfflineTimetables() {
+        for (reply in listOf(ServerTripAnswer.Unplannable, ServerTripAnswer.Journeys(emptyList()))) {
+            assertEquals(listOf("server", "online"), plan(offlineReady = true, serverAnswer = reply).second)
+            val nothingOnline = PlannerAnswer.Online(true, emptyList(), emptyList())
+            assertEquals(
+                PlannerAnswer.Planned(listOf(offline)) to listOf("server", "online", "offline"),
+                plan(offlineReady = true, serverAnswer = reply, onlineAnswer = nothingOnline),
+            )
+            assertEquals(
+                "Without the offline timetables, the online planners' empty answer",
+                nothingOnline to listOf("server", "online"),
+                plan(offlineReady = false, serverAnswer = reply, onlineAnswer = nothingOnline),
+            )
+        }
+    }
+
+    @Test
+    fun theServerReplyDecodesWithItsReferenceDateTimes() {
+        val json = """{"journeys":[{"id":"s-1","parts":[
+            {"start_stop_name":"Current location","end_stop_name":"Hronská","end_stop_code":"B","start_departure":818355600,
+             "end_arrival":818355705.5,"route_type":64,"trip_headsign":"Walk","start_stop_gps":{"lon":17.21,"lat":48.13},
+             "end_stop_gps":{"lon":17.2097,"lat":48.1358}},
+            {"start_stop_name":"Hronská","end_stop_name":"Stn. Vrakuňa","start_stop_code":"B","start_departure":818355705,
+             "end_arrival":818355870,"route_type":3,"trip_headsign":"Astronomická","route_short_name":"67","low_floor":true,
+             "stops":[{"name":"Hronská","platform":"B","time":818355705,"zone":"101","is_request_stop":true,"stop_id":94}]}
+            ],"zones":["101"]}]}"""
+        val journeys = decodeServerTrip(json)!!
+        val (walk, ride) = journeys.single().parts
+        assertTrue(journeys.single().isServer)
+        assertEquals(Instant.parse("2026-12-07T17:00:00Z"), walk.startDeparture)
+        assertEquals(Instant.parse("2026-12-07T17:01:45.500Z"), walk.endArrival)
+        assertTrue(walk.isWalk)
+        assertEquals(StopGps(lon = 17.21, lat = 48.13), walk.startStopGps)
+        assertEquals(listOf("67", "Astronomická", "B"), listOf(ride.routeShortName, ride.tripHeadsign, ride.startStopCode))
+        assertEquals(true, ride.lowFloor)
+        val rideStop = ride.stops!!.single()
+        assertEquals(94, rideStop.stopId)
+        assertTrue(rideStop.isRequestStop)
+
+        assertEquals(emptyList<Journey>(), decodeServerTrip("""{"journeys":[]}"""))
+        assertNull("A 404's error", decodeServerTrip("""{"error":"Unknown stop: X"}"""))
+        assertNull("A journey without its times", decodeServerTrip("""{"journeys":[{"id":"s-1","parts":[{"route_type":3}]}]}"""))
+        assertNull(decodeServerTrip("<html>Bad gateway</html>"))
+    }
+
+    @Test
+    fun theServerQueryHasTheSettingsAndPointsAndPagesOn() {
+        val from = PlannerEnd("Current location", stop(1), StopGps(lon = 17.123456789, lat = 48.1))
+        val to = PlannerEnd("Hronská", stop(2))
+        val date = Instant.parse("2026-12-07T17:00:00Z")
+        assertEquals(
+            mapOf(
+                "from" to "Current location", "to" to "Hronská", "from_lat" to "48.100000", "from_lon" to "17.123457",
+                "date" to "2026-12-07T18:00:00+01:00", "mode" to "departure", "max_transfers" to "3", "max_walk" to "15",
+                "min_change" to "1",
+            ),
+            serverTripQuery(from, to, date, ArrivalDeparture.DEPARTURE, 3, 15, 1),
+        )
+        val next = serverTripQuery(to, from, date, ArrivalDeparture.ARRIVAL, 3, 15, 1, continuing = true)
+        assertEquals("48.100000", next["to_lat"])
+        assertEquals("arrival", next["mode"])
+        assertEquals("2026-12-07T18:00:00+01:00", next["arriving_after"])
+        assertEquals("true", next["continuing"])
+    }
+
+    @Test
+    fun pointEndsPlanFromTheirPositionAndTheNearestStopWithAStation() {
+        val stops = listOf(stop(-1), stop(1, 48.20, 17.20), stop(2, 48.15, 17.15, stationId = 0), stop(3, 48.16, 17.16))
+        val here = StopGps(lon = 17.15, lat = 48.15)
+        val end = plannerEnd(currentLocation, here, stops, "Current location")!!
+        assertEquals(PlannerEnd("Current location", stops[3], here), end)
+        assertNull("No fix yet", plannerEnd(currentLocation, null, stops, "Current location"))
+        val place = placeStop("Eurovea", "Bratislava", 48.1405, 17.1245)
+        assertTrue(place.isPlace && place.isPoint && !place.isActualLocation)
+        assertEquals("Its name, its position", PlannerEnd("Eurovea", stops[3], StopGps(lon = 17.1245, lat = 48.1405)), plannerEnd(place, here, stops, "x"))
+        assertEquals("A stop is itself", PlannerEnd("Stop 1", stops[1]), plannerEnd(stops[1], here, stops, "x"))
+    }
+
+    @Test
+    fun placesKeepTheirIdBelowTheStopsAndTheCurrentLocation() {
+        val place = placeStop("Eurovea", "", 48.1405, 17.1245)
+        assertEquals(placeStop("Other name", "", 48.1405, 17.1245).id, place.id)
+        assertTrue(place.id < -1)
+        assertFalse(place.id == placeStop("Eurovea", "", 48.1406, 17.1245).id)
+    }
+
+    @Test
+    fun aPointFieldNamesTheStopOnlyAPlannerThatTakesStopsPlannedWith() {
+        val walkFirst = journey(
+            "s-2", part("2026-12-07T17:00:00Z", "2026-12-07T17:05:00Z", null, "Current location", "Hronská", type = 64),
+            part("2026-12-07T17:05:00Z", "2026-12-07T17:20:00Z", "67", "Hronská", "Zochova"),
+        )
+        assertNull("Our server walks from the point", plannedStopName(currentLocation, listOf(walkFirst), isFrom = true))
+        assertEquals("Hronská", plannedStopName(currentLocation, listOf(journey("r-2", walkFirst.parts[1])), isFrom = true))
+        assertEquals("Zochova", plannedStopName(placeStop("Eurovea", "", 48.14, 17.12), listOf(journey("i-2", walkFirst.parts[1])), isFrom = false))
+        assertNull("Before any journeys", plannedStopName(currentLocation, null, isFrom = true))
+        assertNull("A stop is named as it is", plannedStopName(stop(1), listOf(raptor), isFrom = true))
+    }
+
+    @Test
+    fun onlinePlannersDropChangesTooShortUnlessNoneIsLongEnough() {
+        val tight = journey(
+            "r-tight", part("2026-12-07T17:00:00Z", "2026-12-07T17:10:00Z", "72", "A", "B"),
+            part("2026-12-07T17:10:30Z", "2026-12-07T17:20:00Z", "73", "B", "C"),
+        )
+        val roomy = journey(
+            "r-roomy", part("2026-12-07T17:00:00Z", "2026-12-07T17:10:00Z", "72", "A", "B"),
+            part("2026-12-07T17:13:00Z", "2026-12-07T17:20:00Z", "74", "B", "C"),
+        )
+        assertEquals(listOf(roomy, raptor), withTimeToChange(listOf(tight, roomy, raptor), minimum = 1))
+        assertEquals(listOf(tight, roomy, raptor), withTimeToChange(listOf(tight, roomy, raptor), minimum = 0))
+        assertEquals("None has 5 min: all of them", listOf(tight, roomy), withTimeToChange(listOf(tight, roomy), minimum = 5))
+    }
+
+    @Test
+    fun theNewTripPageIsLastAndCurrentUntilASearchHasBothEnds() {
+        val recents = listOf(2, 1).map { RecentTripSearch(stop(it), stop(it + 10), ArrivalDeparture.DEPARTURE, Instant.EPOCH, false) }
+        val fresh = tripPlannerPages(TripPlannerState(from = currentLocation, recents = recents))
+        assertEquals(listOf("1:11", "2:12", "new"), fresh.map { it.searchId })
+        assertEquals("A fresh start: the New trip page", listOf(false, false, true), fresh.map { it.isCurrent })
+
+        val newest = tripPlannerPages(TripPlannerState(from = stop(2), to = stop(12), recents = recents))
+        assertEquals(listOf(false, true, false), newest.map { it.isCurrent })
+        val searching = tripPlannerPages(TripPlannerState(from = stop(3), to = stop(13), loading = true, recents = recents))
+        assertEquals("Before it is a recent, after the recents", listOf("1:11", "2:12", "3:13", "new"), searching.map { it.searchId })
+        assertTrue(searching[2].isCurrent && searching[2].loading)
+        assertEquals(listOf("new"), tripPlannerPages(TripPlannerState()).map { it.searchId })
+    }
+
+    @Test
+    fun aReopenedNowSearchShowsItsTimeButPlansFromNow() {
+        val searched = Instant.parse("2026-12-07T08:00:00Z")
+        val now = Instant.parse("2026-12-07T17:00:00Z")
+        val nowSearch = RecentTripSearch(stop(1), stop(2), ArrivalDeparture.DEPARTURE, searched, arrivalDepartureCustomDate = false)
+        val shown = nowSearch.reopenedTime(hasJourneys = true, now)
+        assertEquals(searched, shown.date)
+        assertTrue(shown.customDate && shown.restoredNow)
+        assertEquals("Searched again: from now", now to false, searchRunsAt(shown.date, shown.customDate, shown.restoredNow, now))
+        assertEquals(
+            "Its journeys expired: from now at once",
+            now to false, nowSearch.reopenedTime(hasJourneys = false, now).let { it.date to it.customDate },
+        )
+
+        val atTime = nowSearch.copy(arrivalDepartureCustomDate = true).reopenedTime(hasJourneys = false, now)
+        assertEquals(searched to true, searchRunsAt(atTime.date, atTime.customDate, atTime.restoredNow, now))
+    }
+
+    @Test
+    fun plannedPagesMoveOnLikeIos() {
+        val date = Instant.parse("2026-12-07T17:00:00Z")
+        assertEquals(
+            "After the last departure, at least an hour on",
+            Instant.parse("2026-12-07T18:00:00Z"), nextPlannedDate(date, listOf(server), ArrivalDeparture.DEPARTURE, false),
+        )
+        val late = journey("s-late", part("2026-12-07T19:00:00Z", "2026-12-07T19:20:00Z", "72", "A", "B"))
+        assertEquals(Instant.parse("2026-12-07T19:00:01Z"), nextPlannedDate(date, listOf(late), ArrivalDeparture.DEPARTURE, false))
+        assertEquals("Nothing found: the widest window", date.plusSeconds(8 * 3600), nextPlannedDate(date, emptyList(), ArrivalDeparture.DEPARTURE, true))
+        val early = journey("s-early", part("2026-12-07T16:30:00Z", "2026-12-07T16:50:00Z", "72", "A", "B"))
+        assertEquals("Arrive-by: from the time asked", date, nextPlannedDate(date, listOf(early), ArrivalDeparture.ARRIVAL, false))
+        assertEquals("or after a later arrival", Instant.parse("2026-12-07T17:20:00Z"), nextPlannedDate(date, listOf(server), ArrivalDeparture.ARRIVAL, false))
+        assertEquals(date.plusSeconds(3600), nextPlannedDate(date, listOf(server), ArrivalDeparture.ARRIVAL, true))
+    }
+
+    @Test
+    fun liveDelaysFollowFirstRidesLeavingWithinTheHour() {
+        val now = Instant.parse("2026-12-07T17:00:00Z")
+        val walkThenRide = journey(
+            "s-walk", part("2026-12-07T16:55:00Z", "2026-12-07T17:05:00Z", null, "Here", "A", type = 64),
+            part("2026-12-07T17:05:00Z", "2026-12-07T17:20:00Z", "72", "A", "B"),
+        )
+        val later = journey("s-later", part("2026-12-07T18:30:00Z", "2026-12-07T18:50:00Z", "72", "A", "B"))
+        val left = journey("s-left", part("2026-12-07T16:58:00Z", "2026-12-07T17:20:00Z", "72", "A", "B"))
+        assertEquals(listOf("s-walk"), dueRides(listOf(later, walkThenRide, left), now, emptyMap()).map { it.first.id })
+        assertEquals(walkThenRide.parts[1], dueRides(listOf(walkThenRide), now, emptyMap()).single().second)
+        assertEquals("Running 3 min late, it hasn't left", listOf("s-left"), dueRides(listOf(left), now, mapOf("s-left" to 180)).map { it.first.id })
+    }
+}

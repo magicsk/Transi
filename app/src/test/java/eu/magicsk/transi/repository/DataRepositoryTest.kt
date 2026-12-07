@@ -1,6 +1,7 @@
 package eu.magicsk.transi.repository
 
 import com.google.gson.stream.MalformedJsonException
+import eu.magicsk.transi.data.models.ServerTripAnswer
 import eu.magicsk.transi.data.models.TimetableShape
 import eu.magicsk.transi.data.remote.ApiRequests
 import eu.magicsk.transi.data.remote.GithubRequests
@@ -10,15 +11,22 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
 import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.create
+import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
@@ -75,5 +83,35 @@ class DataRepositoryTest {
         val (malformed, malformedRequests) = repository(MalformedJsonException("<html>"))
         assertNull("a malformed answer is final", malformed.getTimetableShape("timetable/shape", retryDelayMs = 1))
         assertEquals(1, malformedRequests())
+    }
+
+    /** Our planner through Retrofit, answering [status] with [body], or failing with [failure]; the last URL asked. */
+    private fun serverPlanner(status: Int = 200, body: String = "", failure: IOException? = null): Pair<DataRepository, () -> HttpUrl?> {
+        var asked: HttpUrl? = null
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            asked = chain.request().url
+            failure?.let { throw it }
+            okhttp3.Response.Builder()
+                .request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val retrofit = Retrofit.Builder().baseUrl("https://api.magicsk.eu/").client(client)
+            .addConverterFactory(GsonConverterFactory.create()).build()
+        return DataRepository(retrofit.create(), retrofit.create(), retrofit.create(), retrofit.create()) to { asked }
+    }
+
+    @Test
+    fun ourPlannersAnswersTellJourneysFromUnplannableFromUnreachable(): Unit = runBlocking {
+        val (planner, asked) = serverPlanner(body = """{"journeys":[]}""")
+        assertEquals(ServerTripAnswer.Journeys(emptyList()), planner.planTripOnServer(mapOf("date" to "2026-12-07T18:00:00+01:00")))
+        assertTrue("a + is sent as %2B, not read as a space", asked()?.encodedQuery.orEmpty().contains("%2B01"))
+        assertEquals("2026-12-07T18:00:00+01:00", asked()?.queryParameter("date"))
+        assertEquals("/timetable/trip", asked()?.encodedPath)
+
+        assertEquals(ServerTripAnswer.Unplannable, serverPlanner(404, """{"error":"Unknown stop: X"}""").first.planTripOnServer(emptyMap()))
+        assertEquals(ServerTripAnswer.Unplannable, serverPlanner(body = "<html>").first.planTripOnServer(emptyMap()))
+        assertEquals(ServerTripAnswer.Unreachable, serverPlanner(failure = UnknownHostException()).first.planTripOnServer(emptyMap()))
+        assertEquals(ServerTripAnswer.Unreachable, serverPlanner(failure = SocketTimeoutException()).first.planTripOnServer(emptyMap()))
     }
 }
