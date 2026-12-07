@@ -8,9 +8,12 @@ import eu.magicsk.transi.data.remote.responses.idsbk.Timetable
 import eu.magicsk.transi.data.remote.responses.idsbk.TimetableDetails
 import eu.magicsk.transi.data.remote.responses.idsbk.TimetableDirections
 import eu.magicsk.transi.data.remote.responses.idsbk.Timetables
+import okhttp3.ResponseBody
+import retrofit2.Response
 import retrofit2.http.GET
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.QueryMap
 import retrofit2.http.Url
 
 interface ApiRequests {
@@ -19,6 +22,10 @@ interface ApiRequests {
 
     @GET("stops?v")
     suspend fun getStopsVersion(): StopsVersion
+
+    /** Our trip planner; the reply is decoded with [eu.magicsk.transi.data.models.decodeServerTrip]. */
+    @GET("timetable/trip")
+    suspend fun planTrip(@QueryMap query: Map<String, String>): Response<ResponseBody>
 
     @GET("timetable/manifest")
     suspend fun getTimetableManifest(): TimetableManifest

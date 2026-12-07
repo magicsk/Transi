@@ -6,6 +6,7 @@ import com.google.gson.TypeAdapter
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonWriter
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
+import eu.magicsk.transi.timetable.OFFLINE_JOURNEY_PREFIX
 import java.time.Instant
 import java.time.ZoneId
 
@@ -16,7 +17,10 @@ const val ROUTE_TYPE_WALK = 64
 const val RAPTOR_JOURNEY_PREFIX = "r-"
 const val IMHD_JOURNEY_PREFIX = "i-"
 
-/** A planned trip from the R-API (raptor, id `r-…`) or the I-API (imhd cepo, id `i-…`). */
+/**
+ * A planned trip from the R-API (raptor, id `r-…`), the I-API (imhd cepo, id `i-…`), our server (`s-…`) or the offline
+ * timetables (`o-…`).
+ */
 data class Journey(
     val id: String,
     val parts: List<Part>,
@@ -27,6 +31,8 @@ data class Journey(
 ) {
     val isRaptor get() = id.startsWith(RAPTOR_JOURNEY_PREFIX)
     val isImhd get() = id.startsWith(IMHD_JOURNEY_PREFIX)
+    val isServer get() = id.startsWith(SERVER_JOURNEY_PREFIX)
+    val isOffline get() = id.startsWith(OFFLINE_JOURNEY_PREFIX)
 
     /** The iOS `Journey ==`: the same rides at the same minutes between the same stops. Ids and walks don't count. */
     internal val sameRidesKey: List<Any?>

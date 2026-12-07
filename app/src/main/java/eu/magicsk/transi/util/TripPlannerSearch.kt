@@ -5,6 +5,7 @@ import eu.magicsk.transi.BuildConfig
 import eu.magicsk.transi.data.models.ArrivalDeparture
 import eu.magicsk.transi.data.models.BRATISLAVA
 import eu.magicsk.transi.data.models.Journey
+import eu.magicsk.transi.data.models.ServerTripAnswer
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.idsbk.RaptorRequest
 import eu.magicsk.transi.data.remote.responses.idsbk.RaptorResponse
@@ -24,10 +25,104 @@ private const val RETRY_SEARCH_HOURS = 8
 private val cepoDateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
 
-enum class FetchSource { INITIAL, MORE_RAPTOR, MORE_IMHD }
+/** A search's first page, or the next page of the R-API, the I-API, or of our server or the offline timetables. */
+enum class FetchSource { INITIAL, MORE_RAPTOR, MORE_IMHD, MORE_PLANNED }
 
-/** Where the next page of each source starts. */
-data class PagingDates(val raptor: Instant?, val imhd: Instant?)
+/** Where the next page of each source starts; [planned] for our server's and the offline timetables' pages. */
+data class PagingDates(val raptor: Instant?, val imhd: Instant?, val planned: Instant? = null)
+
+/** What a search runs between: a stop by its name. */
+data class PlannerEnd(val label: String, val stop: Stop)
+
+/** A page of journeys, by who planned it. */
+sealed interface PlannerAnswer {
+    /** Our server (`s-` journeys) or the offline timetables (`o-`); empty when they found none. */
+    data class Planned(val journeys: List<Journey>) : PlannerAnswer
+
+    /** The R-API and I-API: their journeys, [imhd] null when the I-API failed. */
+    data class Online(val raptorAnswered: Boolean, val raptor: List<Journey>, val imhd: List<Journey>?) : PlannerAnswer {
+        val isEmpty get() = raptor.isEmpty() && imhd.isNullOrEmpty()
+    }
+}
+
+/**
+ * A search's first page, as iOS `fetchTrip`: the offline timetables when [offlineFirst] (on, ready, the newest and with
+ * trains that day), else our server. A server that wasn't reached hands over to the offline timetables when they are
+ * [offlineReady], else to the R-API and I-API; one that answered without journeys has the same timetables as the
+ * offline ones, so the R-API and I-API go first, then the offline timetables. [offline] is null when they can't plan
+ * the trip (closed, or a stop they lack), which moves on to the next source.
+ */
+suspend fun planFirstPage(
+    offlineFirst: Boolean,
+    offlineReady: Boolean,
+    offline: suspend () -> List<Journey>?,
+    server: suspend () -> ServerTripAnswer,
+    online: suspend () -> PlannerAnswer.Online,
+): PlannerAnswer {
+    var offlineTried = false
+    suspend fun offlineAnswer(): PlannerAnswer? {
+        if (offlineTried) return null
+        offlineTried = true
+        return offline()?.let(PlannerAnswer::Planned)
+    }
+    if (offlineFirst) offlineAnswer()?.let { return it }
+    when (val answer = server()) {
+        is ServerTripAnswer.Journeys -> if (answer.journeys.isNotEmpty()) return PlannerAnswer.Planned(answer.journeys)
+        ServerTripAnswer.Unreachable -> if (offlineReady) offlineAnswer()?.let { return it }
+        ServerTripAnswer.Unplannable -> Unit
+    }
+    val found = online()
+    // The offline timetables never go back online, so this ends there.
+    if (found.isEmpty && offlineReady) offlineAnswer()?.let { return it }
+    return found
+}
+
+/** Our server's query (`timetable/trip`); a page after the first is [continuing], arrive-by ones [arrivingAfter] its date. */
+fun serverTripQuery(
+    from: PlannerEnd,
+    to: PlannerEnd,
+    date: Instant,
+    arrivalDeparture: ArrivalDeparture,
+    maxTransfers: Int,
+    maxWalk: Int,
+    continuing: Boolean = false,
+): Map<String, String> = buildMap {
+    put("from", from.label)
+    put("to", to.label)
+    put("date", isoDateTime(date))
+    put("mode", if (arrivalDeparture == ArrivalDeparture.ARRIVAL) "arrival" else "departure")
+    put("max_transfers", maxTransfers.toString())
+    put("max_walk", maxWalk.toString())
+    if (continuing && arrivalDeparture == ArrivalDeparture.ARRIVAL) put("arriving_after", isoDateTime(date))
+    if (continuing) put("continuing", "true")
+}
+
+/** ISO 8601 with the Bratislava offset, like 2026-12-07T18:00:00+01:00. */
+fun isoDateTime(date: Instant): String =
+    date.truncatedTo(ChronoUnit.SECONDS).atZone(BRATISLAVA).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+
+private const val PLANNED_WINDOW_SECONDS = 3600L
+private const val PLANNED_WIDEST_WINDOW_SECONDS = 8 * 3600L
+
+/**
+ * Where the next page of our server or the offline timetables starts after a page searched at [date] found [journeys]
+ * (iOS advanceOfflineSearchDate): where its window ended, so no journey is skipped, or after its last journey. Arrive-by
+ * pages move forward too: the first one covered up to the time asked for, the next ones arrive later.
+ */
+fun nextPlannedDate(date: Instant, journeys: List<Journey>, arrivalDeparture: ArrivalDeparture, continuing: Boolean): Instant {
+    val window = date.plusSeconds(PLANNED_WINDOW_SECONDS)
+    val widest = date.plusSeconds(PLANNED_WIDEST_WINDOW_SECONDS)
+    if (arrivalDeparture == ArrivalDeparture.DEPARTURE) {
+        val latest = journeys.mapNotNull { it.parts.firstOrNull()?.startDeparture }.maxOrNull() ?: return widest
+        return maxOf(window, latest.plusSeconds(1))
+    }
+    val latest = journeys.mapNotNull { it.parts.lastOrNull()?.endArrival }.maxOrNull()
+    return when {
+        continuing -> latest?.let { maxOf(window, it) } ?: widest
+        latest != null && latest > date -> latest
+        else -> date
+    }
+}
 
 /** "Actual position" from the stop pickers (id 0 here, -1 on iOS). */
 val Stop.isActualLocation get() = id <= 0
@@ -129,7 +224,7 @@ fun nextPagingDates(
     raptorAnswered: Boolean,
     imhdAnswered: Boolean,
     imhdJourneys: List<Journey>,
-) = PagingDates(
+) = dates.copy(
     raptor = if (raptorAnswered || source == FetchSource.MORE_RAPTOR) dates.raptor?.plusSeconds(7200) else dates.raptor,
     imhd = if ((imhdAnswered || source == FetchSource.MORE_IMHD) && imhdJourneys.isEmpty()) {
         dates.imhd?.plusSeconds(3600)
@@ -138,8 +233,13 @@ fun nextPagingDates(
     },
 )
 
-/** Paging dates for cached journeys: a minute after the last one of each source. */
-fun pagingDatesFor(journeys: List<Journey>) = PagingDates(
+/**
+ * Paging dates for cached journeys of a search at [date]: a minute after the last one of each online source; for our
+ * server's and the offline ones, as after their first page.
+ */
+fun pagingDatesFor(journeys: List<Journey>, date: Instant, arrivalDeparture: ArrivalDeparture) = PagingDates(
     raptor = journeys.lastOrNull { it.isRaptor }?.parts?.firstOrNull()?.startDeparture?.plusSeconds(60),
     imhd = journeys.lastOrNull { it.isImhd }?.parts?.firstOrNull()?.startDeparture?.plusSeconds(60),
+    planned = journeys.filter { it.isServer || it.isOffline }.takeIf { it.isNotEmpty() }
+        ?.let { nextPlannedDate(date, it, arrivalDeparture, continuing = false) },
 )

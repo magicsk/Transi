@@ -217,9 +217,12 @@ class TripPlannerTest {
         assertEquals(
             "Cached journeys page on from a minute after their last of each source",
             PagingDates(Instant.parse("2026-10-05T07:01:00Z"), Instant.parse("2026-10-05T06:41:00Z")),
-            pagingDatesFor(mergeJourneys(imhd, listOf(journey("r-1", ride("2026-10-05T07:00:00Z", "2026-10-05T07:20:00Z", "73", "A", "B"))))),
+            pagingDatesFor(
+                mergeJourneys(imhd, listOf(journey("r-1", ride("2026-10-05T07:00:00Z", "2026-10-05T07:20:00Z", "73", "A", "B")))),
+                start, ArrivalDeparture.DEPARTURE,
+            ),
         )
-        assertEquals(PagingDates(null, null), pagingDatesFor(emptyList()))
+        assertEquals(PagingDates(null, null), pagingDatesFor(emptyList(), start, ArrivalDeparture.DEPARTURE))
     }
 
     @Test

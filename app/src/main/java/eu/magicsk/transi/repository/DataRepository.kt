@@ -14,12 +14,21 @@ import eu.magicsk.transi.data.remote.responses.Stops
 import eu.magicsk.transi.data.remote.responses.StopsVersion
 import eu.magicsk.transi.data.remote.responses.TimetableManifest
 import eu.magicsk.transi.data.remote.responses.idsbk.*
+import eu.magicsk.transi.data.models.ServerTripAnswer
+import eu.magicsk.transi.data.models.decodeServerTrip
 import eu.magicsk.transi.util.Resource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
+
+/** iOS MAGIC_API_FALLBACK_TIMEOUT: how long our server gets where another source can answer instead. */
+const val SERVER_PLANNER_TIMEOUT_MS = 10_000L
 
 @ActivityScoped
 class DataRepository @Inject constructor(
@@ -94,6 +103,29 @@ class DataRepository @Inject constructor(
         stopCode: String,
     ): Resource<TimetableDetails> =
         fallbackCall { api.getTimetableRouteStopDepartures(route, directionId, direction, date, stopCode) }
+
+    /**
+     * Our server's trip planner, given [SERVER_PLANNER_TIMEOUT_MS] as other planners back it up: unreachable without a
+     * reply by then, unplannable after an error status (404 for a stop it doesn't know) or a reply that isn't journeys.
+     */
+    suspend fun planTripOnServer(query: Map<String, String>): ServerTripAnswer {
+        val response = try {
+            withTimeout(SERVER_PLANNER_TIMEOUT_MS) { api.planTrip(query) }
+        } catch (_: TimeoutCancellationException) {
+            return ServerTripAnswer.Unreachable
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            return ServerTripAnswer.Unreachable
+        }
+        val body = response.body()
+        if (!response.isSuccessful || body == null) {
+            response.errorBody()?.close()
+            return ServerTripAnswer.Unplannable
+        }
+        val journeys = withContext(Dispatchers.Default) { body.use { decodeServerTrip(it.string()) } }
+        return journeys?.let(ServerTripAnswer::Journeys) ?: ServerTripAnswer.Unplannable
+    }
 
     suspend fun getStops(): Resource<Stops> = call { api.getStops() }
 

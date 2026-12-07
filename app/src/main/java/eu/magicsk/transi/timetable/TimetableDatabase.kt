@@ -10,6 +10,7 @@ import androidx.annotation.StringRes
 import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.magicsk.transi.R
+import eu.magicsk.transi.data.models.BRATISLAVA
 import eu.magicsk.transi.data.remote.MAGIC_API_URL
 import eu.magicsk.transi.data.remote.responses.TimetableDatabaseInfo
 import eu.magicsk.transi.data.remote.responses.idsbk.Departure
@@ -40,6 +41,7 @@ import okio.buffer
 import okio.source
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
 import java.util.zip.GZIPInputStream
@@ -87,6 +89,24 @@ class TimetableDatabase @Inject constructor(
     private var db: SQLiteDatabase? = null
 
     val isReady: Boolean get() = db != null
+
+    /** Schedule sha256 of the newest database the manifest listed this session; null until one arrives. */
+    @Volatile
+    private var latestScheduleSha: String? = null
+
+    /** The last day (yyyyMMdd) the trains feed runs; null without trains. */
+    @Volatile
+    private var lastTrainsDay: String? = null
+
+    /** Whether the installed database is the newest one known: it matches the latest manifest, or none was fetched. */
+    val isLatest: Boolean get() = latestScheduleSha?.let { it == prefs.getString(DbFile.SCHEDULE.shaKey, null) } ?: true
+
+    /**
+     * Whether the timetables still have trains on [date]'s Bratislava day: the operator publishes each year's only around
+     * its start. True without any trains, which are then never missing.
+     */
+    fun coversTrains(date: Instant): Boolean =
+        lastTrainsDay?.let { date.atZone(BRATISLAVA).toLocalDate().serviceDate() <= it } ?: true
     val isOfflineEnabled: Boolean get() = prefs.getBoolean(Prefs.OFFLINE_TIMETABLES, false)
 
     /** App start: with offline timetables on, open the installed databases and check for updates. */
@@ -171,6 +191,9 @@ class TimetableDatabase @Inject constructor(
             opened.execSQL("ATTACH DATABASE ? AS base", arrayOf(base.path))
             // As on iOS: leave WAL so no -wal/-shm files are needed next to the downloaded databases.
             opened.rawQuery("PRAGMA journal_mode=DELETE", null).use { it.moveToFirst() }
+            lastTrainsDay = opened.rawQuery("SELECT MAX(end_date) FROM calendar WHERE feed = 'trains'", null).use {
+                if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null
+            }
             db = opened
             mutableState.value = TimetableDownloadState.Ready
         } catch (_: SQLiteException) {
@@ -189,6 +212,7 @@ class TimetableDatabase @Inject constructor(
     private suspend fun checkAndUpdate() {
         mutableState.value = TimetableDownloadState.Checking
         val manifest = repository.getTimetableManifest().data
+        manifest?.let { latestScheduleSha = it.databases.schedule.sha256 }
         if (manifest == null) {
             mutableState.value = if (isReady) {
                 TimetableDownloadState.Ready
