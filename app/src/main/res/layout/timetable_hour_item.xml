@@ -1,35 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Read by TalkBack as one element, its times as the row's description. Top aligned, so the hour stays on the
+     baseline of the first line of minutes when a busy hour wraps. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:gravity="center_vertical"
+    android:focusable="true"
     android:minHeight="48dp"
     android:orientation="horizontal"
-    android:paddingVertical="8dp">
+    android:paddingVertical="12dp">
 
     <TextView
         android:id="@+id/TimetableHourItemHour"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:importantForAccessibility="no"
         android:minWidth="40dp"
         android:textAppearance="?attr/textAppearanceTitleMedium"
         android:textStyle="bold"
         tools:text="07" />
 
-    <HorizontalScrollView
+    <!-- Equal-width digits and separators keep the minutes in columns, also on wrapped lines. -->
+    <TextView
+        android:id="@+id/TimetableHourItemMinutes"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
         android:layout_weight="1"
-        android:scrollbars="none">
-
-        <TextView
-            android:id="@+id/TimetableHourItemMinutes"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:maxLines="1"
-            android:textAppearance="?attr/textAppearanceBodyLarge"
-            tools:text="05   25   45" />
-    </HorizontalScrollView>
+        android:fontFeatureSettings="tnum"
+        android:importantForAccessibility="no"
+        android:textAppearance="?attr/textAppearanceBodyLarge"
+        tools:text="05   25   45" />
 </LinearLayout>

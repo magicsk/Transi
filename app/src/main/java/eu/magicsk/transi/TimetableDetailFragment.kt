@@ -70,10 +70,15 @@ class TimetableDetailFragment : Fragment(R.layout.fragment_timetable_detail) {
                 return@launch
             }
             binding.TimetableDetailHours.removeAllViews()
-            groupByHour(minutes).forEach { (hour, times) ->
+            groupByHour(minutes).forEach { hour ->
                 val row = TimetableHourItemBinding.inflate(layoutInflater, binding.TimetableDetailHours, true)
-                row.TimetableHourItemHour.text = hour
-                row.TimetableHourItemMinutes.text = times.joinToString("   ")
+                row.TimetableHourItemHour.text = hour.hour
+                // Wraps at the spaces: a busy hour used to hide its later departures off the row.
+                row.TimetableHourItemMinutes.text = hour.minutes.joinToString("   ")
+                // One element per hour, each departure read as a time rather than a bare number.
+                val times = hour.minutes.joinToString(", ") { "${hour.hour}:$it" }
+                row.root.contentDescription =
+                    if (hour.nextDay) getString(R.string.timetable_hour_next_day_description, times) else times
             }
         }
     }

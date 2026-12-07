@@ -5,7 +5,10 @@
     <string name="timetable_directions_error">Failed to fetch timetable directions</string>
     <string name="timetable_error_message">Check your internet connection or try again later.</string>
     <string name="timetable_retry">Retry</string>
+    <string name="timetables_load_failed">Timetables couldn\'t be loaded.</string>
     <string name="timetable_direction_description">Direction %1$s. Change direction</string>
+    <!-- A stop's departures in an hour after midnight that belong to the day before, read as "Next day, 00:15, 00:45". -->
+    <string name="timetable_hour_next_day_description">Next day, %1$s</string>
     <string name="timetable_no_timetable">No timetable found for selected date.</string>
     <string name="timetable_line_description">Line %1$s</string>
     <string name="timetable_date_description">Timetable date %1$s. Change date</string>

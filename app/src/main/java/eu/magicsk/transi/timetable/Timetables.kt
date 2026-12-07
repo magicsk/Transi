@@ -81,10 +81,20 @@ fun formatServiceTime(minutes: Int): String =
 fun nextTripIndex(departures: List<Int>, now: LocalTime): Int =
     departures.indexOfFirst { it > now.hour * 60 + now.minute }.coerceAtLeast(0)
 
-/** Rows of `HH` to its zero-padded minutes, in the order the hours first appear; hour = (t / 60) % 24. */
-fun groupByHour(minutes: List<Int>): List<Pair<String, List<String>>> =
-    minutes.groupBy { it / 60 % 24 }.map { (hour, times) ->
-        hour.toString().padStart(2, '0') to times.map { (it % 60).toString().padStart(2, '0') }
+/** One hour of a stop's timetable: `HH` and its zero-padded minutes; [nextDay] for 24:00 and later, shown as 00, 01…. */
+data class TimetableHour(val hour: String, val minutes: List<String>, val nextDay: Boolean)
+
+/**
+ * Rows of minutes after the service day's midnight by hour, in the order the hours first appear. Grouped before
+ * wrapping to 0–23, so a night trip at 24:15 follows 23:xx instead of joining the morning's 00:xx (iOS 4900ec7).
+ */
+fun groupByHour(minutes: List<Int>): List<TimetableHour> =
+    minutes.groupBy { it / 60 }.map { (hour, times) ->
+        TimetableHour(
+            hour = (hour % 24).toString().padStart(2, '0'),
+            minutes = times.map { (it % 60).toString().padStart(2, '0') },
+            nextDay = hour >= 24,
+        )
     }
 
 /** Text of the download state, the percentage only with [withProgress]; null when there is nothing to report. */

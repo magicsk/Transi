@@ -48,11 +48,15 @@ class TimetablesFragment : Fragment(R.layout.fragment_timetables) {
 
         viewModel.routesLoading.observe(viewLifecycleOwner) { loading ->
             if (loading) binding.TimetablesLoading.show() else binding.TimetablesLoading.hide()
+            renderError(binding)
         }
         viewModel.routes.observe(viewLifecycleOwner) {
             renderRoutes(binding, it)
+            renderError(binding)
             openRequestedLine()
         }
+        viewModel.routesError.observe(viewLifecycleOwner) { renderError(binding) }
+        binding.TimetablesRetry.setOnClickListener { retry() }
         mainViewModel.pendingLink.observe(viewLifecycleOwner) { openRequestedLine() }
         viewModel.routesFailed.observe(viewLifecycleOwner) { failed ->
             if (failed) {
@@ -74,6 +78,12 @@ class TimetablesFragment : Fragment(R.layout.fragment_timetables) {
     private fun retry() {
         viewModel.dismissRoutesError()
         viewModel.loadRoutes()
+    }
+
+    // iOS: cancelling the dialog left an empty screen with no way to try again.
+    private fun renderError(binding: FragmentTimetablesBinding) {
+        binding.TimetablesError.isVisible = viewModel.routesError.value == true &&
+            viewModel.routesLoading.value != true && viewModel.routes.value == null
     }
 
     private fun renderBanner(binding: FragmentTimetablesBinding, state: TimetableDownloadState) {
