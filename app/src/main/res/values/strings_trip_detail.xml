@@ -17,6 +17,7 @@
     <string name="trip_detail_zones">Zones %s</string>
     <string name="trip_detail_arrived">This journey has already arrived.</string>
     <string name="trip_detail_summary_spoken">%1$d min, %2$s to %3$s, %4$s, %5$s, %6$s</string>
+    <string name="trip_detail_summary_spoken_no_zones">%1$d min, %2$s to %3$s, %4$s, %5$s</string>
     <string name="trip_detail_summary_action">Show the whole route on the map</string>
 
     <!-- Sections -->

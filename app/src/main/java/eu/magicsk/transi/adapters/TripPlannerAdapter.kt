@@ -286,12 +286,20 @@ fun dayAndTime(context: Context, date: Instant): String {
     return dayUnlessToday(context, date)?.let { context.getString(R.string.trip_planner_day_time, it, time) } ?: time
 }
 
-/** "{day if not today} HH:mm | {minutes} min | N zone(s)". */
+/** "{day if not today} HH:mm | {minutes} min | N zone(s)", without zones where none is known (trains). */
 private fun journeyHeader(context: Context, journey: Journey): String {
     val first = journey.parts.firstOrNull()
     val last = journey.parts.lastOrNull()
     if (first == null || last == null) return context.getString(R.string.error)
     val zones = journey.zones?.size ?: 0
+    // "0 zones" would read as free.
+    if (zones == 0) {
+        return context.getString(
+            R.string.trip_planner_journey_header_no_zones,
+            dayAndTime(context, first.startDeparture),
+            minutesBetween(first.startDeparture, last.endArrival),
+        )
+    }
     return context.getString(
         R.string.trip_planner_journey_header,
         dayAndTime(context, first.startDeparture),

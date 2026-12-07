@@ -394,17 +394,19 @@ class TripDetailAdapter(
             names.isNotEmpty() -> context.getString(R.string.trip_detail_zones, names.joinToString(" · "))
             else -> context.resources.getQuantityString(R.plurals.trip_planner_zones, zoneCount, zoneCount)
         }
+        val hasZones = names.isNotEmpty() || zoneCount > 0
         b.tripSummaryChips.removeAllViews()
         listOfNotNull(
             changesText,
             walkText.takeIf { journey.walkMinutes > 0 },
-            zonesText.takeIf { names.isNotEmpty() || zoneCount > 0 },
+            zonesText.takeIf { hasZones },
         ).forEach { addChip(b.tripSummaryChips, it) }
 
         val step = row.trip.followed?.state
         bindLiveStep(b, step)
         b.tripSummary.contentDescription = liveStepSpoken(context, step) + context.getString(
-            R.string.trip_detail_summary_spoken,
+            // Trips without a fare zone, such as on trains, don't say "0 zones".
+            if (hasZones) R.string.trip_detail_summary_spoken else R.string.trip_detail_summary_spoken_no_zones,
             minutes,
             (day?.let { "$it " } ?: "") + texts.spokenTime(first.startDeparture, startDelay),
             texts.spokenTime(last.endArrival, endDelay),
