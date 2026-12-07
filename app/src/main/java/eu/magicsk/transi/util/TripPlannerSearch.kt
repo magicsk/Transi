@@ -6,6 +6,7 @@ import eu.magicsk.transi.data.models.ArrivalDeparture
 import eu.magicsk.transi.data.models.BRATISLAVA
 import eu.magicsk.transi.data.models.Journey
 import eu.magicsk.transi.data.models.ServerTripAnswer
+import eu.magicsk.transi.data.models.transferBuffers
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.data.remote.responses.idsbk.RaptorRequest
@@ -47,8 +48,16 @@ sealed interface PlannerAnswer {
     /** Our server (`s-` journeys) or the offline timetables (`o-`); empty when they found none. */
     data class Planned(val journeys: List<Journey>) : PlannerAnswer
 
-    /** The R-API and I-API: their journeys, [imhd] null when the I-API failed. */
-    data class Online(val raptorAnswered: Boolean, val raptor: List<Journey>, val imhd: List<Journey>?) : PlannerAnswer {
+    /**
+     * The R-API and I-API: their journeys, [imhd] null when the I-API failed; [imhdFound] every I-API journey, also
+     * those not shown, which its paging follows.
+     */
+    data class Online(
+        val raptorAnswered: Boolean,
+        val raptor: List<Journey>,
+        val imhd: List<Journey>?,
+        val imhdFound: List<Journey>? = imhd,
+    ) : PlannerAnswer {
         val isEmpty get() = raptor.isEmpty() && imhd.isNullOrEmpty()
     }
 }
@@ -93,6 +102,7 @@ fun serverTripQuery(
     arrivalDeparture: ArrivalDeparture,
     maxTransfers: Int,
     maxWalk: Int,
+    minChange: Int,
     continuing: Boolean = false,
 ): Map<String, String> = buildMap {
     put("from", from.label)
@@ -103,6 +113,7 @@ fun serverTripQuery(
     put("mode", if (arrivalDeparture == ArrivalDeparture.ARRIVAL) "arrival" else "departure")
     put("max_transfers", maxTransfers.toString())
     put("max_walk", maxWalk.toString())
+    put("min_change", minChange.toString())
     if (continuing && arrivalDeparture == ArrivalDeparture.ARRIVAL) put("arriving_after", isoDateTime(date))
     if (continuing) put("continuing", "true")
 }
@@ -246,6 +257,7 @@ suspend fun searchJourneys(
 ): List<Journey> = coroutineScope {
     val maxTransfers = prefs.intPref(Prefs.TRIP_MAX_TRANSFERS, Prefs.TRIP_MAX_TRANSFERS_DEFAULT)
     val maxWalk = prefs.intPref(Prefs.TRIP_MAX_WALK_DURATION, Prefs.TRIP_MAX_WALK_DURATION_DEFAULT)
+    val minChange = prefs.intPref(Prefs.TRIP_MIN_CHANGE_DURATION, Prefs.TRIP_MIN_CHANGE_DURATION_DEFAULT)
     suspend fun offlineJourneys() = offline.plan(from, to, date, ArrivalDeparture.DEPARTURE, maxTransfers, maxWalk).orEmpty()
     if (offline.isReady && prefs.getBoolean(Prefs.OFFLINE_TRIP_PLANNER, false)) return@coroutineScope offlineJourneys()
     val raptor = async {
@@ -259,10 +271,21 @@ suspend fun searchJourneys(
     val raptorJourneys = raptor.await()?.journey.orEmpty()
     val imhdResponse = imhd.await()
     val journeys = withContext(Dispatchers.Default) {
-        mergeJourneys(emptyList(), mapRaptorJourneys(raptorJourneys) + imhdResponse?.let { mapCepoJourneys(it, stops) }.orEmpty())
+        mergeJourneys(
+            emptyList(),
+            withTimeToChange(mapRaptorJourneys(raptorJourneys), minChange) +
+                withTimeToChange(imhdResponse?.let { mapCepoJourneys(it, stops) }.orEmpty(), minChange),
+        )
     }
     if (journeys.isEmpty() && offline.isReady) offlineJourneys() else journeys
 }
+
+/**
+ * Without the journeys with less time to change than [minimum] minutes, which the R-API and I-API don't know (iOS
+ * withTimeToChange); all of them when none has enough.
+ */
+fun withTimeToChange(journeys: List<Journey>, minimum: Int): List<Journey> =
+    journeys.filter { journey -> journey.transferBuffers().values.all { it.minutes >= minimum } }.ifEmpty { journeys }
 
 /** I-API `pd`: the Bratislava date. */
 fun cepoDate(date: Instant): String = date.atZone(BRATISLAVA).format(cepoDateFormat)

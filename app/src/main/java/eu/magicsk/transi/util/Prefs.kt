@@ -52,6 +52,9 @@ object Prefs {
     const val TRIP_MAX_WALK_DURATION_DEFAULT = 15
     const val TRIP_MAX_TRANSFERS = "trip_max_transfers"
     const val TRIP_MAX_TRANSFERS_DEFAULT = 3
+    /** Int minutes, 0…15: the least time to change between vehicles. */
+    const val TRIP_MIN_CHANGE_DURATION = "trip_min_change_duration"
+    const val TRIP_MIN_CHANGE_DURATION_DEFAULT = 1
     /** Hours to keep cached trips: -1 forever, 0 until the app restarts. */
     const val TRIP_SAVE_DURATION = "trip_save_duration"
     const val TRIP_SAVE_DURATION_DEFAULT = 24

@@ -270,6 +270,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
     private fun bindTripPlanner() {
         showValueInTitle(Prefs.TRIP_MAX_WALK_DURATION, R.string.trip_planner_max_walk)
         showValueInTitle(Prefs.TRIP_MAX_TRANSFERS, R.string.trip_planner_max_transfers)
+        showValueInTitle(Prefs.TRIP_MIN_CHANGE_DURATION, R.string.trip_planner_min_change)
         bindNewTripOrigin()
         requireNotNull(findPreference<SwitchPreferenceCompat>(Prefs.OFFLINE_TRIP_PLANNER)).setOnPreferenceChangeListener { _, enabled ->
             if (enabled == true && timetableDatabase.enableForTripPlanner()) {

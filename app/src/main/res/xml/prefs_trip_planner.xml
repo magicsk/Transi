@@ -29,6 +29,17 @@
             app:iconSpaceReserved="false"
             android:defaultValue="3" />
 
+        <SeekBarPreference
+            app:key="trip_min_change_duration"
+            app:title="@string/trip_planner_min_change_title"
+            app:min="0"
+            android:max="15"
+            app:seekBarIncrement="1"
+            app:showSeekBarValue="false"
+            app:updatesContinuously="true"
+            app:iconSpaceReserved="false"
+            android:defaultValue="1" />
+
         <ListPreference
             app:key="trip_save_duration"
             app:title="@string/trip_planner_save_duration"

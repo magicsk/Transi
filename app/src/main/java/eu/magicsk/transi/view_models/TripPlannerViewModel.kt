@@ -33,6 +33,7 @@ import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.util.nextPlannedDate
 import eu.magicsk.transi.util.planFirstPage
 import eu.magicsk.transi.util.serverTripQuery
+import eu.magicsk.transi.util.withTimeToChange
 import eu.magicsk.transi.util.FetchSource
 import eu.magicsk.transi.util.PagingDates
 import eu.magicsk.transi.util.Prefs
@@ -323,11 +324,12 @@ class TripPlannerViewModel @Inject constructor(
         if (source != FetchSource.INITIAL) setState { copy(loadingMore = true) }
         val maxTransfers = prefs.intPref(Prefs.TRIP_MAX_TRANSFERS, Prefs.TRIP_MAX_TRANSFERS_DEFAULT)
         val maxWalk = prefs.intPref(Prefs.TRIP_MAX_WALK_DURATION, Prefs.TRIP_MAX_WALK_DURATION_DEFAULT)
+        val minChange = prefs.intPref(Prefs.TRIP_MIN_CHANGE_DURATION, Prefs.TRIP_MIN_CHANGE_DURATION_DEFAULT)
         val mode = search.arrivalDeparture
         // TODO(offline router merge): the ported router takes the points of the actual location and places, and min_change.
         suspend fun offline(date: Instant) = offlineRouting.plan(from.stop, to.stop, date, mode, maxTransfers, maxWalk)
         suspend fun server(date: Instant, continuing: Boolean) =
-            repository.planTripOnServer(serverTripQuery(from, to, date, mode, maxTransfers, maxWalk, continuing))
+            repository.planTripOnServer(serverTripQuery(from, to, date, mode, maxTransfers, maxWalk, minChange, continuing))
         suspend fun online(withRaptor: Boolean, withImhd: Boolean): PlannerAnswer.Online = coroutineScope {
             val raptorDate = if (source == FetchSource.INITIAL) search.date else paging.raptor ?: search.date
             val imhdDate = if (source == FetchSource.INITIAL) search.date else paging.imhd ?: search.date
@@ -346,11 +348,14 @@ class TripPlannerViewModel @Inject constructor(
             }
             val raptorResponse = raptor.await()
             val imhdResponse = imhd.await()
+            // Paging follows every I-API journey, also those left out for too little time to change.
             withContext(Dispatchers.Default) {
+                val imhdJourneys = imhdResponse?.let { mapCepoJourneys(it, stopsSnapshot) }
                 PlannerAnswer.Online(
                     raptorResponse != null,
-                    mapRaptorJourneys(raptorResponse?.journey.orEmpty()),
-                    imhdResponse?.let { mapCepoJourneys(it, stopsSnapshot) },
+                    withTimeToChange(mapRaptorJourneys(raptorResponse?.journey.orEmpty()), minChange),
+                    imhdJourneys?.let { withTimeToChange(it, minChange) },
+                    imhdJourneys,
                 )
             }
         }
@@ -394,7 +399,7 @@ class TripPlannerViewModel @Inject constructor(
                 answer.journeys
             }
             is PlannerAnswer.Online -> {
-                paging = nextPagingDates(source, paging, answer.raptorAnswered, answer.imhd != null, answer.imhd.orEmpty())
+                paging = nextPagingDates(source, paging, answer.raptorAnswered, answer.imhd != null, answer.imhdFound.orEmpty())
                 answer.raptor + answer.imhd.orEmpty()
             }
         }

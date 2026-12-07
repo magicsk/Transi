@@ -34,6 +34,8 @@
     <string name="trip_planner_max_walk">Max walking: %1$d min</string>
     <string name="trip_planner_max_transfers_title">Max transfers</string>
     <string name="trip_planner_max_transfers">Max transfers: %1$d</string>
+    <string name="trip_planner_min_change_title">Min change time</string>
+    <string name="trip_planner_min_change">Min change time: %1$d min</string>
     <string name="trip_planner_save_duration">Save searched trip</string>
     <string-array name="trip_planner_save_duration_entries">
         <item>Until app restart</item>
