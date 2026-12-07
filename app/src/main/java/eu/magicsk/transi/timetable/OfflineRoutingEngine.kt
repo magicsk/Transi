@@ -221,8 +221,11 @@ private class ResolvedEnd(val endpoints: List<Endpoint>, val named: List<Int>, v
     /** The walk between the place and its nearest stop; none at named stops. */
     val shortestWalk get() = if (place == null) 0 else endpoints.minOfOrNull { it.walk } ?: 0
 
-    /** At a place, only the stops it walks to in less than [seconds]. */
-    fun within(seconds: Int) = if (place == null) this else ResolvedEnd(endpoints.filter { it.walk < seconds }, named, place)
+    /**
+     * Only the stops it walks to in less than [seconds]: around a place, or a named stop's footpaths (the named stops
+     * themselves need no walk).
+     */
+    fun within(seconds: Int) = ResolvedEnd(endpoints.filter { it.walk == 0 || it.walk < seconds }, named, place)
 }
 
 /** Where the whole walk starts or ends. */
@@ -253,7 +256,8 @@ internal class OfflinePlanner(
         val wholeWalk = wholeWalk(resolvedOrigin, resolvedDestination)
         // A ride walks from and to a place end, at least to its nearest stop: when that alone takes as long as the whole
         // walk, no ride beats it. Nor does one from or to a stop that takes as long to walk to with the walk at the
-        // other end, so the router starts from and to only the stops close enough (as the server does).
+        // other end, a place's or a named stop's footpath, so the router starts from and to only the stops close
+        // enough (as the server does).
         val ridesCanBeatWalk =
             wholeWalk == null || resolvedOrigin.shortestWalk + resolvedDestination.shortestWalk < wholeWalk.seconds
         val origin = wholeWalk?.let { resolvedOrigin.within(it.seconds - resolvedDestination.shortestWalk) } ?: resolvedOrigin
