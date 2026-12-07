@@ -37,7 +37,17 @@
             app:dialogTitle="@string/trip_planner_save_duration"
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"
-            android:defaultValue="-1" />
+            android:defaultValue="24" />
+
+        <!-- Entries: Current location, then the favorite stops (SettingsFragment.bindTripPlanner). -->
+        <ListPreference
+            app:key="trip_new_trip_origin"
+            app:title="@string/trip_planner_new_trip_origin"
+            app:entries="@array/trip_planner_new_trip_origin_entries"
+            app:entryValues="@array/trip_planner_new_trip_origin_values"
+            app:dialogTitle="@string/trip_planner_new_trip_origin"
+            app:iconSpaceReserved="false"
+            android:defaultValue="0" />
 
         <!-- Turning it on also turns on offline timetables (SettingsFragment.bindTripPlanner). -->
         <SwitchPreferenceCompat

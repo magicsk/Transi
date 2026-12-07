@@ -24,6 +24,9 @@
     <string name="trip_planner_walk_to_platform">%1$d min to platform %2$s</string>
     <string name="trip_planner_unknown_platform">X</string>
     <string name="trip_planner_recent_page">Recent search %1$d of %2$d</string>
+    <string name="trip_planner_new_trip_page">New trip, page %1$d of %2$d</string>
+    <string name="trip_planner_new_trip">Where to?</string>
+    <string name="trip_planner_new_trip_message">Pick a destination to see your connections.</string>
     <string name="trip_planner_notify">Show in a notification</string>
 
     <string name="trip_planner_settings">Trip planner</string>
@@ -51,6 +54,14 @@
         <item>24</item>
         <item>168</item>
         <item>-1</item>
+    </string-array>
+    <string name="trip_planner_new_trip_origin">Start new trips from</string>
+    <string name="trip_planner_current_location">Current location</string>
+    <string-array name="trip_planner_new_trip_origin_entries">
+        <item>@string/trip_planner_current_location</item>
+    </string-array>
+    <string-array name="trip_planner_new_trip_origin_values" translatable="false">
+        <item>0</item>
     </string-array>
     <string name="offline_trip_planner">Offline trip planner</string>
     <string name="offline_trip_planner_summary">Plans trips with the downloaded timetables and turns on offline timetables. Until the database is downloaded, trips are planned online.</string>

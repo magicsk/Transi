@@ -240,7 +240,7 @@ class TypeAheadFragment : Fragment() {
         return when (origin) {
             "editText" -> listOfNotNull(actualLocation, fromMap)
             ORIGIN_PICKER -> listOfNotNull(actualLocation)
-            else -> listOf(Stop(0, 0, getString(R.string.actual_position), "", "location", 0, 0.0, 0.0, null), fromMap)
+            else -> listOf(Stop(0, 0, getString(R.string.trip_planner_current_location), "", "location", 0, 0.0, 0.0, null), fromMap)
         }
     }
 

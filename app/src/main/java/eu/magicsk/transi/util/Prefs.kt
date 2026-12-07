@@ -54,15 +54,19 @@ object Prefs {
     const val TRIP_MAX_TRANSFERS_DEFAULT = 3
     /** Hours to keep cached trips: -1 forever, 0 until the app restarts. */
     const val TRIP_SAVE_DURATION = "trip_save_duration"
-    const val TRIP_SAVE_DURATION_DEFAULT = -1
+    const val TRIP_SAVE_DURATION_DEFAULT = 24
+    /**
+     * Where a new trip starts: the id of a favorite stop as a ListPreference string, or [TRIP_NEW_TRIP_ORIGIN_LOCATION]
+     * for the current location, also once that stop is no longer a favorite. Read with [intPref].
+     */
+    const val TRIP_NEW_TRIP_ORIGIN = "trip_new_trip_origin"
+    const val TRIP_NEW_TRIP_ORIGIN_LOCATION = 0
     /** Boolean, default false: plan the first page of trips with the offline timetables once they are downloaded. */
     const val OFFLINE_TRIP_PLANNER = "offline_trip_planner"
     /** Boolean, default false: the first-launch offline setup sheet was shown, or skipped because offline was already on. */
     const val OFFLINE_ONBOARDING_DONE = "offline_onboarding_done"
     /** JSON list of [eu.magicsk.transi.data.models.RecentTripSearch], newest first. */
     const val TRIP_RECENT_SEARCHES = "trip_recent_searches"
-    /** cacheID of the search whose trips were cached last. */
-    const val TRIP_SEARCH_ID = "trip_search_id"
 
     /** Int, default 0 (no pass): "My pass" length in days, one of [SeasonPass.DURATIONS]. */
     const val PASS_DAYS = "pass_days"

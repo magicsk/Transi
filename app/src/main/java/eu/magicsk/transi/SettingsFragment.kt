@@ -35,6 +35,7 @@ import eu.magicsk.transi.timetable.TimetableDownloadState
 import eu.magicsk.transi.timetable.showWhileViewExists
 import eu.magicsk.transi.timetable.text
 import eu.magicsk.transi.util.Prefs
+import eu.magicsk.transi.util.favoriteStopIds
 import eu.magicsk.transi.util.readCachedStops
 import eu.magicsk.transi.util.seasonPass
 import java.time.Instant
@@ -42,6 +43,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -55,6 +57,12 @@ class SettingsFragment : PreferenceFragmentCompat() {
 
     @Inject
     lateinit var ticketCatalogueProvider: TicketCatalogueProvider
+
+    /** The cached stops list, read once off the main thread for the rows that name stops. */
+    private val cachedStops by lazy {
+        val context = requireContext().applicationContext
+        lifecycleScope.async { withContext(Dispatchers.IO) { readCachedStops(context) }.orEmpty() }
+    }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceManager.sharedPreferencesName = Prefs.FILE
@@ -176,9 +184,8 @@ class SettingsFragment : PreferenceFragmentCompat() {
             true
         }
         updateSummary()
-        val context = requireContext().applicationContext
         lifecycleScope.launch {
-            stops = withContext(Dispatchers.IO) { readCachedStops(context) }.orEmpty()
+            stops = cachedStops.await()
             updateSummary()
         }
     }
@@ -263,11 +270,28 @@ class SettingsFragment : PreferenceFragmentCompat() {
     private fun bindTripPlanner() {
         showValueInTitle(Prefs.TRIP_MAX_WALK_DURATION, R.string.trip_planner_max_walk)
         showValueInTitle(Prefs.TRIP_MAX_TRANSFERS, R.string.trip_planner_max_transfers)
+        bindNewTripOrigin()
         requireNotNull(findPreference<SwitchPreferenceCompat>(Prefs.OFFLINE_TRIP_PLANNER)).setOnPreferenceChangeListener { _, enabled ->
             if (enabled == true && timetableDatabase.enableForTripPlanner()) {
                 findPreference<SwitchPreferenceCompat>(Prefs.OFFLINE_TIMETABLES)?.isChecked = true
             }
             true
+        }
+    }
+
+    /** Current location or one of the favorite stops, by name; a stop no longer a favorite reads as Current location. */
+    private fun bindNewTripOrigin() {
+        val origin = requireNotNull(findPreference<ListPreference>(Prefs.TRIP_NEW_TRIP_ORIGIN))
+        val location = getString(R.string.trip_planner_current_location)
+        origin.summaryProvider = Preference.SummaryProvider<ListPreference> { it.entry ?: location }
+        val favorites = favoriteStopIds(requireContext())
+        lifecycleScope.launch {
+            val stops = cachedStops.await()
+            val favoriteStops = favorites.mapNotNull { id -> stops.firstOrNull { it.id == id } }
+            origin.entries = (listOf(location) + favoriteStops.map { it.name }).toTypedArray()
+            origin.entryValues = (listOf(Prefs.TRIP_NEW_TRIP_ORIGIN_LOCATION) + favoriteStops.map { it.id }).map(Int::toString).toTypedArray()
+            // Setting the provider again redraws the summary with the stop's name.
+            origin.summaryProvider = origin.summaryProvider
         }
     }
 

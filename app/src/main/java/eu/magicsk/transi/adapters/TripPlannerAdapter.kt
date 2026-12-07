@@ -39,7 +39,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-/** One page of results: a recent search's cached journeys, or the current search with its loading state. */
+/** One page of results: a recent search's cached journeys, the current search with its loading state, or a new trip. */
 data class TripPlannerPage(
     val searchId: String,
     val journeys: List<Journey>?,
@@ -48,26 +48,28 @@ data class TripPlannerPage(
     val loadingMore: Boolean = false,
     val error: TripPlannerError? = null,
     val generation: Int = 0,
-)
+) {
+    val isNewTrip get() = searchId == NEW_TRIP_PAGE
+}
 
-private const val CURRENT_PAGE = "current"
+private const val NEW_TRIP_PAGE = "new"
 
 /**
- * The pages for [state]: the recent searches oldest to newest, then the current search while it is not a recent yet.
- * A search gets its page as soon as it has both stops, so the pager is on it before the recents move up under it.
+ * The pages for [state]: the recent searches oldest to newest, the current search while it is not a recent yet, then the
+ * New trip page, which is current until a search has both ends. A search gets its page as soon as it has both stops, so
+ * the pager is on it before the recents move up under it.
  */
 fun tripPlannerPages(state: TripPlannerState): List<TripPlannerPage> {
-    fun current(id: String) =
-        TripPlannerPage(id, state.journeys, isCurrent = true, state.loading, state.loadingMore, state.error, state.generation)
+    val newTrip = TripPlannerPage(NEW_TRIP_PAGE, null, isCurrent = state.criteria == null)
     val recentPages = state.recents.asReversed().map {
-        if (it.id == state.searchId) current(it.id) else TripPlannerPage(it.id, it.trip, isCurrent = false)
+        if (newTrip.isCurrent || it.id != state.searchId) TripPlannerPage(it.id, it.trip, isCurrent = false)
+        else TripPlannerPage(it.id, state.journeys, isCurrent = true, state.loading, state.loadingMore, state.error, state.generation)
     }
-    val showsCurrent = state.criteria != null || state.loading || state.journeys != null || state.error != null
-    return when {
-        recentPages.isEmpty() -> listOf(current(CURRENT_PAGE))
-        recentPages.none { it.isCurrent } && showsCurrent -> recentPages + current(state.searchId)
-        else -> recentPages
-    }
+    if (newTrip.isCurrent || recentPages.any { it.isCurrent }) return recentPages + newTrip
+    val current = TripPlannerPage(
+        state.searchId, state.journeys, isCurrent = true, state.loading, state.loadingMore, state.error, state.generation,
+    )
+    return recentPages + current + newTrip
 }
 
 /** The results pager, one page per recent search. [onJourneyBound] drives the current page's infinite scroll. */
@@ -126,16 +128,22 @@ class TripPlannerPagerAdapter(
         }
 
         binding.TripPlannerStatus.isVisible = page.journeys.isNullOrEmpty() && !page.loading
-        val (icon, title) = when (page.error) {
-            TripPlannerError.NO_ROUTES -> R.drawable.ic_warning to R.string.trip_planner_no_routes
-            TripPlannerError.NO_CONNECTION -> R.drawable.ic_warning to R.string.no_connection
-            TripPlannerError.NO_LOCATION -> R.drawable.ic_location_disabled to R.string.no_location
-            null -> R.drawable.ic_trip_planner to R.string.trip_planner_empty
+        val (icon, title) = when {
+            page.isNewTrip -> R.drawable.ic_trip_planner to R.string.trip_planner_new_trip
+            page.error == TripPlannerError.NO_ROUTES -> R.drawable.ic_warning to R.string.trip_planner_no_routes
+            page.error == TripPlannerError.NO_CONNECTION -> R.drawable.ic_warning to R.string.no_connection
+            page.error == TripPlannerError.NO_LOCATION -> R.drawable.ic_location_disabled to R.string.no_location
+            else -> R.drawable.ic_trip_planner to R.string.trip_planner_empty
         }
         binding.TripPlannerStatusIcon.setImageResource(icon)
         binding.TripPlannerStatusTitle.setText(title)
-        binding.TripPlannerStatusMessage.isVisible = page.error == TripPlannerError.NO_ROUTES
-        binding.TripPlannerStatusMessage.setText(R.string.trip_planner_no_routes_message)
+        val message = when {
+            page.isNewTrip -> R.string.trip_planner_new_trip_message
+            page.error == TripPlannerError.NO_ROUTES -> R.string.trip_planner_no_routes_message
+            else -> null
+        }
+        binding.TripPlannerStatusMessage.isVisible = message != null
+        message?.let(binding.TripPlannerStatusMessage::setText)
         binding.TripPlannerLoading.isVisible = page.loading
     }
 

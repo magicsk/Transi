@@ -30,7 +30,7 @@ data class RecentTripSearch(
 ) {
     val id get() = searchId(from, to)
 
-    /** Tells the search whose journeys were cached last from another search between the same stops. */
+    /** Tells a search from another between the same stops, as the one on screen when the process was killed. */
     // A "now" search stores the instant it ran, so the key survives being reopened with that date as a custom one.
     val cacheID get() = "$id:$arrivalDeparture:$arrivalDepartureDate"
 }

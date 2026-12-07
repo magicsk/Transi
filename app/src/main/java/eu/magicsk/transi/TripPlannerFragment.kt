@@ -13,6 +13,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.get
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
@@ -20,6 +21,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.datepicker.CalendarConstraints
@@ -80,9 +82,15 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         }
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
+                // While idle, the pager only follows its page to a new position after the pages changed.
+                if (pager.scrollState == ViewPager2.SCROLL_STATE_IDLE) return
                 val page = pagerAdapter.pages.getOrNull(position) ?: return
                 pager.post {
-                    if (page.searchId != viewModel.state.value?.searchId) viewModel.showRecentSearch(page.searchId)
+                    val state = viewModel.state.value ?: return@post
+                    when {
+                        page.isNewTrip -> if (state.criteria != null) viewModel.startNewTrip()
+                        page.searchId != state.searchId -> viewModel.showRecentSearch(page.searchId)
+                    }
                 }
             }
         })
@@ -175,18 +183,25 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         binding.timeDateBtn.contentDescription = getString(R.string.trip_planner_date_description, date)
         binding.timeDateBtn.tooltipText = binding.timeDateBtn.contentDescription
 
+        val pager = binding.TripPlannerPager
+        val shown = pagerAdapter.pages.getOrNull(pager.currentItem)?.searchId
         val pages = tripPlannerPages(state)
         pagerAdapter.submit(pages)
         val currentIndex = pages.indexOfFirst { it.isCurrent }
-        if (currentIndex >= 0 && currentIndex != binding.TripPlannerPager.currentItem) {
+        when {
+            currentIndex < 0 -> Unit
+            // A search from the New trip page takes its place, which moves on: show the search, not the page under it.
+            currentIndex == pager.currentItem -> if (pages[currentIndex].searchId != shown) (pager[0] as RecyclerView).scrollToPosition(currentIndex)
+            // The page on screen moved with the pages around it: only the position follows.
+            pages[currentIndex].searchId == shown -> pager.setCurrentItem(currentIndex, false)
             // Before its first layout a smooth scroll stops at once and leaves the recreated pager on page 0.
-            val animate = ValueAnimator.areAnimatorsEnabled() && binding.TripPlannerPager.isLaidOut
-            binding.TripPlannerPager.setCurrentItem(currentIndex, animate)
+            else -> pager.setCurrentItem(currentIndex, ValueAnimator.areAnimatorsEnabled() && pager.isLaidOut)
         }
-        showPageDots(binding.TripPlannerPageDots, pages.size, currentIndex.coerceAtLeast(0), searching)
+        val newTrip = pages.getOrNull(currentIndex)?.isNewTrip == true
+        showPageDots(binding.TripPlannerPageDots, pages.size, currentIndex.coerceAtLeast(0), searching, newTrip)
     }
 
-    private fun showPageDots(dots: LinearLayout, count: Int, selected: Int, searching: Boolean) {
+    private fun showPageDots(dots: LinearLayout, count: Int, selected: Int, searching: Boolean, newTrip: Boolean) {
         dots.removeAllViews()
         dots.isVisible = count > 1 && !searching
         if (count <= 1) return
@@ -205,7 +220,9 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
                 ).apply { marginStart = (3.5f * density).roundToInt(); marginEnd = marginStart }
             })
         }
-        dots.contentDescription = getString(R.string.trip_planner_recent_page, selected + 1, count)
+        dots.contentDescription = getString(
+            if (newTrip) R.string.trip_planner_new_trip_page else R.string.trip_planner_recent_page, selected + 1, count,
+        )
     }
 
     /** iOS CurrentTripButton: "Current trip", "Start → End". */
@@ -314,7 +331,7 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
 
     private fun stopName(stop: Stop?) = when {
         stop == null -> ""
-        stop.isActualLocation -> getString(R.string.actual_position)
+        stop.isActualLocation -> getString(R.string.trip_planner_current_location)
         else -> stop.name
     }
 

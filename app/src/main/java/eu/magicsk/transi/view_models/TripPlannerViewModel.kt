@@ -28,6 +28,7 @@ import eu.magicsk.transi.util.FetchSource
 import eu.magicsk.transi.util.PagingDates
 import eu.magicsk.transi.util.Prefs
 import eu.magicsk.transi.util.cepoDate
+import eu.magicsk.transi.util.favoriteStopIds
 import eu.magicsk.transi.util.clock
 import eu.magicsk.transi.util.intPref
 import eu.magicsk.transi.util.isActualLocation
@@ -80,7 +81,7 @@ class TripPlannerViewModel @Inject constructor(
     private val idsbk: IdsbkSession,
     private val offlineRouting: OfflineRoutingEngine,
     private val savedStateHandle: SavedStateHandle,
-    @ApplicationContext context: Context,
+    @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
     /** Read by the type-ahead as it closes, to put the stop's name back into its field. */
     val selectedFromStop = MutableLiveData<Stop?>()
@@ -90,8 +91,8 @@ class TripPlannerViewModel @Inject constructor(
     private val stateData = MutableLiveData(current)
     val state: LiveData<TripPlannerState> = stateData
 
-    private val prefs = Prefs.get(context)
-    private val actualLocation = Stop(0, 0, context.getString(R.string.actual_position), "", "location", 0, 0.0, 0.0, null)
+    private val prefs = Prefs.get(appContext)
+    private val actualLocation = Stop(0, 0, appContext.getString(R.string.trip_planner_current_location), "", "location", 0, 0.0, 0.0, null)
     private var stops: List<Stop> = emptyList()
     private var hasLocation = false
     private var recentsLoaded = false
@@ -108,24 +109,62 @@ class TripPlannerViewModel @Inject constructor(
     init {
         val killedSearch = decodeRecentSearches(savedStateHandle[SAVED_SEARCH]).firstOrNull()
         viewModelScope.launch {
-            val (stored, savedCacheId) = withContext(Dispatchers.IO) {
-                decodeRecentSearches(prefs.getString(Prefs.TRIP_RECENT_SEARCHES, null)) to
-                    prefs.getString(Prefs.TRIP_SEARCH_ID, null)
-            }
-            onRecentsLoaded(stored, savedCacheId, killedSearch)
+            val stored = withContext(Dispatchers.IO) { decodeRecentSearches(prefs.getString(Prefs.TRIP_RECENT_SEARCHES, null)) }
+            onRecentsLoaded(stored, killedSearch)
         }
     }
 
     fun setStops(value: List<Stop>) {
         stops = value
+        fillNewTripOrigin()
         runPendingSearch()
     }
 
-    /** The first location fix fills an empty "From" with the actual location. */
+    /** The first location fix fills an empty "From" where new trips start from the actual location. */
     fun onLocationAvailable() {
         hasLocation = true
-        if (current.from == null) setState { copy(from = actualLocation) }
+        fillNewTripOrigin()
         runPendingSearch()
+    }
+
+    /** The New trip page: from where new trips start, to nowhere yet, leaving now. */
+    fun startNewTrip() {
+        generation++
+        pagingSources.clear()
+        pendingSearch = null
+        setState {
+            copy(
+                from = newTripOrigin(),
+                to = null,
+                arrivalDeparture = ArrivalDeparture.DEPARTURE,
+                date = Instant.now(),
+                customDate = false,
+                journeys = null,
+                loading = false,
+                loadingMore = false,
+                error = null,
+                generation = generation,
+            )
+        }
+    }
+
+    /**
+     * The setting's favorite stop while it is one, else the actual location once there is a fix; null until either is
+     * known (the stops list, or the first fix).
+     */
+    private fun newTripOrigin(): Stop? {
+        val id = prefs.intPref(Prefs.TRIP_NEW_TRIP_ORIGIN, Prefs.TRIP_NEW_TRIP_ORIGIN_LOCATION)
+        if (id != Prefs.TRIP_NEW_TRIP_ORIGIN_LOCATION && id in favoriteStopIds(appContext)) {
+            if (stops.isEmpty()) return null
+            stops.firstOrNull { it.id == id }?.let { return it }
+        }
+        return actualLocation.takeIf { hasLocation }
+    }
+
+    /** A new trip without a "From" yet gets one as soon as its origin is known. */
+    private fun fillNewTripOrigin() {
+        if (current.criteria != null || current.from != null) return
+        newTripOrigin()?.let { origin -> setState { copy(from = origin) } }
     }
 
     /**
@@ -346,10 +385,10 @@ class TripPlannerViewModel @Inject constructor(
         val recents = current.recents.toMutableList()
         recents[index] = recents[index].copy(trip = journeys.take(CACHED_JOURNEY_LIMIT), tripSavedAt = Instant.now())
         setState { copy(recents = recents) }
-        persistRecents(cacheId = recents[index].cacheID)
+        persistRecents()
     }
 
-    private fun onRecentsLoaded(stored: List<RecentTripSearch>, savedCacheId: String?, killedSearch: RecentTripSearch?) {
+    private fun onRecentsLoaded(stored: List<RecentTripSearch>, killedSearch: RecentTripSearch?) {
         val made = current.recents
         val saveDuration = prefs.intPref(Prefs.TRIP_SAVE_DURATION, Prefs.TRIP_SAVE_DURATION_DEFAULT)
         val restorable = stored.restorable(saveDuration, Instant.now()).filter { old -> made.none { it.id == old.id } }
@@ -357,42 +396,21 @@ class TripPlannerViewModel @Inject constructor(
         setState { copy(recents = (made + restorable).take(RECENT_SEARCH_LIMIT)) }
         if (made.isNotEmpty()) persistRecents()
 
-        val from = current.from
-        if (generation != 0 || current.to != null || (from != null && !from.isActualLocation)) return
-        if (killedSearch != null) {
-            // Back after the process was killed: that search at its time, with its journeys whatever the save duration.
-            val trip = stored.firstOrNull { it.cacheID == killedSearch.cacheID }?.trip
-            open(killedSearch, trip)
-            return
-        }
-        val restored = current.recents.firstOrNull { it.cacheID == savedCacheId } ?: current.recents.firstOrNull() ?: return
-        if (restored.trip != null) {
-            open(restored, restored.trip)
-        } else {
-            setState {
-                copy(
-                    from = restored.from,
-                    to = restored.to,
-                    arrivalDeparture = restored.arrivalDeparture,
-                    date = restored.arrivalDepartureDate,
-                    customDate = true,
-                )
-            }
-        }
+        // A fresh start opens a new trip, the recents one swipe away. Back after the process was killed: the search that
+        // was on screen at its time, with its journeys whatever the save duration.
+        if (generation != 0 || current.to != null || killedSearch == null) return
+        open(killedSearch, stored.firstOrNull { it.cacheID == killedSearch.cacheID }?.trip)
     }
 
     /** Writes the recents in order, off the main thread, once the stored ones are read. */
-    private fun persistRecents(cacheId: String? = null) {
+    private fun persistRecents() {
         if (!recentsLoaded) return
         val recents = current.recents
         val previous = persistJob
         persistJob = viewModelScope.launch(Dispatchers.IO) {
             previous?.join()
             val json = encodeRecentSearches(recents)
-            prefs.edit {
-                putString(Prefs.TRIP_RECENT_SEARCHES, json)
-                if (cacheId != null) putString(Prefs.TRIP_SEARCH_ID, cacheId)
-            }
+            prefs.edit { putString(Prefs.TRIP_RECENT_SEARCHES, json) }
         }
     }
 

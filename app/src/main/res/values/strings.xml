@@ -22,7 +22,6 @@
     <string name="enable_disable_switching_table_for_nearest_stop">enable/disable switching table for nearest stop</string>
     <string name="from">From…</string>
     <string name="to">To…</string>
-    <string name="actual_position">Actual position</string>
     <string name="back">Back</string>
 
     <string name="timetables">Timetables</string>
