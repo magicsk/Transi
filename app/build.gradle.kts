@@ -69,6 +69,8 @@ dependencies {
     implementation("androidx.browser:browser:1.10.0")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.2.0")
     testImplementation("junit:junit:4.13.2")
+    // Reads the downloaded timetables in the offline planner's JVM check against the server (skipped without them).
+    testImplementation("org.xerial:sqlite-jdbc:3.49.1.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
 
