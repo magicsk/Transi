@@ -15,6 +15,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.coroutines.CoroutineContext
@@ -62,7 +63,7 @@ private const val STOP_TIMES_SQL = """
 
 /**
  * The offline trip planner over the downloaded timetables: a port of the iOS `OfflineRoutingEngine`
- * (TimetableDatabase.swift). stop_times count seconds from midnight of the service day on Bratislava clocks.
+ * (TimetableDatabase.swift). stop_times count seconds from noon minus 12 hours of the service day.
  */
 class OfflineRoutingEngine @Inject constructor(private val database: TimetableDatabase) {
     val isReady: Boolean get() = database.isReady
@@ -154,8 +155,9 @@ class OfflineRoutingEngine @Inject constructor(private val database: TimetableDa
         val trips = ArrayList<OfflineTrip>()
         // Service days whose times (0 … LAST_SERVICE_SECOND, shifted by a day each) overlap the window.
         for (offset in -Math.floorDiv(LAST_SERVICE_SECOND - from, DAY)..Math.floorDiv(to, DAY)) {
-            val shift = offset * DAY
             val date = day.plusDays(offset.toLong())
+            // A day around a clock change is not 24 hours long.
+            val shift = (serviceDayStart(date).epochSecond - serviceDayStart(day).epochSecond).toInt()
             for (feed in feeds) {
                 for (service in db.activeServiceIds(feed, date)) {
                     context.ensureActive()
@@ -260,13 +262,21 @@ class OfflineRoutingEngine @Inject constructor(private val database: TimetableDa
     }
 }
 
-/** The service day and second of it of [time]: stop_times count from the day's midnight on Bratislava clocks. */
-internal fun serviceTime(time: Instant): Pair<LocalDate, Int> =
-    time.atZone(BRATISLAVA).let { it.toLocalDate() to it.toLocalTime().toSecondOfDay() }
+/**
+ * GTFS times count from noon minus 12 hours of the service day: midnight, except on the days the clocks change, which
+ * have 23 or 25 hours.
+ */
+internal fun serviceDayStart(day: LocalDate): Instant =
+    day.atTime(LocalTime.NOON).atZone(BRATISLAVA).toInstant().minusSeconds(12 * 3600L)
 
-/** The instant [seconds] after midnight of [day] on Bratislava clocks (negative or past a day too). */
-internal fun wallClock(day: LocalDate, seconds: Int): Instant =
-    day.atStartOfDay().plusSeconds(seconds.toLong()).atZone(BRATISLAVA).toInstant()
+/** The Bratislava service day of [time] and its second of that day, as stop_times count them. */
+internal fun serviceTime(time: Instant): Pair<LocalDate, Int> {
+    val day = time.atZone(BRATISLAVA).toLocalDate()
+    return day to (time.epochSecond - serviceDayStart(day).epochSecond).toInt()
+}
+
+/** The instant [seconds] into the service day [day] (negative or past a day too). */
+internal fun wallClock(day: LocalDate, seconds: Int): Instant = serviceDayStart(day).plusSeconds(seconds.toLong())
 
 /** The station of a stop name, whose platforms connect by a minute's walk: without the town, "AS" as the bus station. */
 internal fun stationName(stopName: String): String {

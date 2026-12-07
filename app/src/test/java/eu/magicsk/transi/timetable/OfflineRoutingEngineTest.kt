@@ -185,7 +185,11 @@ class OfflineRoutingEngineTest {
     }
 
     @Test
-    fun serviceTimesAreBratislavaWallClockAlsoOnDstDays() {
+    fun serviceDaysCountFromNoonMinusTwelveHoursOnClockChangeDays() {
+        // Before the clocks change at 3:00 (2:00 in spring), the service day's hours are an hour off the wall clock.
+        assertEquals(LocalDate.of(2026, 10, 25) to at(1, 0), serviceTime(Instant.parse("2026-10-25T00:00:00Z")))
+        assertEquals(Instant.parse("2026-10-25T00:30:00Z"), wallClock(LocalDate.of(2026, 10, 25), at(1, 30)))
+        assertEquals(Instant.parse("2026-03-28T23:30:00Z"), wallClock(LocalDate.of(2026, 3, 29), at(1, 30)))
         assertEquals(LocalDate.of(2026, 10, 12) to at(8, 30), serviceTime(Instant.parse("2026-10-12T06:30:00Z")))
         // 25- and 23-hour days: 10:00 is still 36000 s, not the 39600 or 32400 s elapsed since midnight.
         assertEquals(LocalDate.of(2026, 10, 25) to at(10, 0), serviceTime(Instant.parse("2026-10-25T09:00:00Z")))
