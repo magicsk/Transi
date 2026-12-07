@@ -10,26 +10,42 @@
 
     <androidx.fragment.app.FragmentContainerView
         android:id="@+id/tripDetailMap"
-        android:name="com.google.android.gms.maps.SupportMapFragment"
+        android:name="org.maplibre.android.maps.SupportMapFragment"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Shown with the Thunderforest tiles, under the bar's end (anchored views ignore a top margin, hence the
-         translation); the activity adds the side insets. Before the sheet, which covers it at full height. -->
+    <eu.magicsk.transi.util.MapTalkBackView
+        android:id="@+id/tripDetailTalkBack"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <include
+        android:id="@+id/mapCallout"
+        layout="@layout/map_callout" />
+
+    <!-- Shown with the Thunderforest tiles at the map's bottom start, just above the sheet as it moves (anchored views
+         ignore margins but stay inside them, so the activity's side margins keep it clear of the bars). Before the
+         sheet, which covers it at full height. -->
     <TextView
         android:id="@+id/tripDetailAttribution"
+        style="@style/Widget.Transi.MapAttribution"
+        android:layout_gravity="top|end"
+        app:layout_anchor="@id/tripDetailSheet"
+        app:layout_anchorGravity="top|start" />
+
+    <!-- The Google map's own button: below the bar's end (anchored views ignore a top margin, hence the translation);
+         the activity adds the side insets. Shown with the location permission. -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/tripDetailLocationButton"
+        style="?attr/materialIconButtonFilledTonalStyle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|start"
         android:layout_margin="8dp"
-        android:background="@drawable/round_shape_50"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="2dp"
-        android:text="@string/map_attribution"
-        android:textAppearance="?attr/textAppearanceLabelSmall"
-        android:textColor="?attr/colorOnSurfaceVariant"
+        android:contentDescription="@string/map_my_location"
         android:translationY="8dp"
         android:visibility="gone"
+        app:icon="@drawable/ic_my_location"
         app:layout_anchor="@id/tripDetailToolbar"
         app:layout_anchorGravity="bottom|end" />
 

@@ -6,6 +6,11 @@
     <string name="map_not_following_location">Not following your location</string>
     <string name="map_directions">Directions to this stop</string>
     <string name="map_close">Close</string>
+    <!-- TalkBack's label for a bubble standing for several stops on the map. -->
+    <plurals name="map_cluster_stops">
+        <item quantity="one">%d stop</item>
+        <item quantity="other">%d stops</item>
+    </plurals>
     <string name="map_show_on_map">Show on map</string>
     <string name="map_timetable">Timetable</string>
     <!-- Thunderforest's terms: credit for the tiles and the data on every map that shows them. -->

@@ -5,13 +5,19 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
+import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Bundle
 import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -33,24 +39,8 @@ import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.GoogleMap
-import com.google.android.gms.maps.SupportMapFragment
-import com.google.android.gms.maps.model.BitmapDescriptor
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.Dot
-import com.google.android.gms.maps.model.Gap
-import com.google.android.gms.maps.model.JointType
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.LatLngBounds
-import com.google.android.gms.maps.model.Marker
-import com.google.android.gms.maps.model.MarkerOptions
-import com.google.android.gms.maps.model.Polyline
-import com.google.android.gms.maps.model.PolylineOptions
-import com.google.android.gms.maps.model.RoundCap
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.color.MaterialColors
-import com.google.maps.android.SphericalUtil
 import dagger.hilt.android.AndroidEntryPoint
 import eu.magicsk.transi.adapters.TripDetailAdapter
 import eu.magicsk.transi.adapters.platformSpoken
@@ -73,16 +63,59 @@ import eu.magicsk.transi.repository.FollowedTrips
 import eu.magicsk.transi.repository.ScheduledTrips
 import eu.magicsk.transi.repository.TicketCatalogueProvider
 import eu.magicsk.transi.util.DEFAULT_MAP_CENTER
+import eu.magicsk.transi.util.MapCallout
+import eu.magicsk.transi.util.MapTalkBackView
 import eu.magicsk.transi.util.Prefs
 import eu.magicsk.transi.util.getLineColor
 import eu.magicsk.transi.util.getLineTextColor
 import eu.magicsk.transi.util.isDarkTheme
+import eu.magicsk.transi.util.onUserMove
 import eu.magicsk.transi.util.seasonPass
+import eu.magicsk.transi.util.startMaps
 import eu.magicsk.transi.util.useTransportTiles
 import eu.magicsk.transi.util.vehicleIcon
 import eu.magicsk.transi.view_models.TripDetailViewModel
 import kotlinx.coroutines.launch
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.LocationComponentOptions
+import org.maplibre.android.location.modes.RenderMode
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.Style
+import org.maplibre.android.maps.SupportMapFragment
+import org.maplibre.android.style.expressions.Expression.eq
+import org.maplibre.android.style.expressions.Expression.get
+import org.maplibre.android.style.expressions.Expression.literal
+import org.maplibre.android.style.expressions.Expression.switchCase
+import org.maplibre.android.style.expressions.Expression.toColor
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory.circleColor
+import org.maplibre.android.style.layers.PropertyFactory.circleRadius
+import org.maplibre.android.style.layers.PropertyFactory.circleSortKey
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
+import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
+import org.maplibre.android.style.layers.PropertyFactory.iconAnchor
+import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
+import org.maplibre.android.style.layers.PropertyFactory.iconImage
+import org.maplibre.android.style.layers.PropertyFactory.lineCap
+import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
+import org.maplibre.android.style.layers.PropertyFactory.lineJoin
+import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.utils.ColorUtils
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
 import javax.inject.Inject
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -105,25 +138,32 @@ class TripDetailActivity : AppCompatActivity() {
     private lateinit var binding: ActivityTripDetailBinding
     private lateinit var behavior: BottomSheetBehavior<View>
     private lateinit var adapter: TripDetailAdapter
-    private var map: GoogleMap? = null
+    private var map: MapLibreMap? = null
+    /** The map's style once loaded, with the route's layers. */
+    private var style: Style? = null
+    private var callout: MapCallout? = null
     /** What the map was last fitted to; null once the user moved it. */
     private var focus: MapFocus? = MapFocus.Route
     /** The sheet height the map fits above while the sheet moves. */
     private var lastStableState = BottomSheetBehavior.STATE_HALF_EXPANDED
     private var drawnJourney: Journey? = null
     private var drawnShapes = emptyMap<String, TimetableShape>()
-    private val lines = mutableListOf<Polyline>()
-    private val pins = mutableListOf<Marker>()
-    private val dots = mutableListOf<StopDot>()
+    private val pins = mutableListOf<Mark>()
+    private val dots = mutableListOf<Mark>()
     /** The pin or dot of the focused stop. */
-    private var highlighted: Marker? = null
+    private var highlighted: Mark? = null
     private var catalogue: TicketCatalogue? = null
     private var pass: SeasonPass? = null
     private var bars = Insets.NONE
 
-    private class StopDot(val marker: Marker, @ColorInt val color: Int)
+    /**
+     * A stop drawn on the map: a pin with its [icon] [lift] px tall, or a dot in [color]; [name] shows above it when
+     * selected or tapped, [label] is TalkBack's.
+     */
+    private class Mark(val point: LatLng, val name: String, val label: String, val lift: Float, val icon: String?, @ColorInt val color: Int)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        startMaps(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val state = viewModel.state.value
@@ -175,18 +215,28 @@ class TripDetailActivity : AppCompatActivity() {
 
             override fun onSlide(bottomSheet: View, slideOffset: Float) = Unit
         })
+        // Every frame: the behavior moves the sheet without a layout, also to its first resting height.
+        binding.root.viewTreeObserver.addOnPreDrawListener {
+            fadeAttribution()
+            true
+        }
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             binding.tripDetailToolbar.updatePadding(left = bars.left, top = bars.top, right = bars.right)
             binding.tripDetailList.updatePadding(left = bars.left, right = bars.right)
             binding.tripDetailAttribution.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                updateMargins(left = bars.left, right = bars.right)
+            }
+            binding.tripDetailLocationButton.updateLayoutParams<ViewGroup.MarginLayoutParams> {
                 updateMargins(left = bars.left + dp(8), right = bars.right + dp(8))
             }
             updateSheetHeights()
             insets
         }
 
+        binding.tripDetailTalkBack.targets = ::talkBackTargets
+        binding.tripDetailLocationButton.setOnClickListener { showMyLocation() }
         (supportFragmentManager.findFragmentById(R.id.tripDetailMap) as? SupportMapFragment)?.getMapAsync(::onMapReady)
         viewModel.state.observe(this) { it?.let(::render) }
         lifecycleScope.launch {
@@ -236,40 +286,79 @@ class TripDetailActivity : AppCompatActivity() {
         if (sameJourney && state.shapes == drawnShapes) return
         drawnJourney = state.journey
         drawnShapes = state.shapes
-        val map = map ?: return
+        val style = style ?: return
         // A shape loaded: only the lines change.
-        if (sameJourney) return drawLines(map, state.journey)
-        drawRoute(map, state.journey)
+        if (sameJourney) return drawLines(style, state.journey)
+        drawRoute(style, state.journey)
         if (focus == MapFocus.Route) focusMap(MapFocus.Route, animated = false)
     }
 
-    private fun onMapReady(googleMap: GoogleMap) {
-        map = googleMap
-        // Without a Thunderforest key, the default Google basemap.
-        googleMap.useTransportTiles(isDarkTheme(resources), binding.tripDetailAttribution)
-        googleMap.uiSettings.isMapToolbarEnabled = false
-        googleMap.moveCamera(CameraUpdateFactory.newLatLngZoom(DEFAULT_MAP_CENTER, 12.5f))
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        ) {
-            googleMap.isMyLocationEnabled = true
+    private fun onMapReady(mapLibreMap: MapLibreMap) {
+        map = mapLibreMap
+        callout = MapCallout(mapLibreMap, binding.mapCallout.root)
+        mapLibreMap.uiSettings.compassGravity = Gravity.TOP or Gravity.START
+        // Places the compass below the bar.
+        updateSheetHeights()
+        // The Google map's 12.5: MapLibre's zoom levels are one less for the same scale.
+        mapLibreMap.moveCamera(CameraUpdateFactory.newLatLngZoom(DEFAULT_MAP_CENTER, 11.5))
+        // Without a Thunderforest key, a plain background under the route.
+        mapLibreMap.useTransportTiles(isDarkTheme(resources), binding.tripDetailAttribution, layers = { routeLayers() }) { loaded ->
+            style = loaded
+            enableMyLocation(mapLibreMap, loaded)
+            drawnJourney?.let { drawRoute(loaded, it) }
+            // After the next layout, which places the sheet.
+            binding.root.doOnLayout { focus?.let { focusMap(it, animated = false) } }
         }
         // The user moving the map stops fitting it to what the sheet picked.
-        googleMap.setOnCameraMoveStartedListener { reason ->
-            if (reason == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE) {
-                focus = null
-                highlightFocusedStop()
-            }
+        mapLibreMap.onUserMove {
+            focus = null
+            highlightFocusedStop()
         }
-        drawnJourney?.let { drawRoute(googleMap, it) }
-        // After the next layout, which measures the attribution just shown, so the map's controls go below it.
-        binding.root.doOnLayout { focus?.let { focusMap(it, animated = false) } }
+        mapLibreMap.addOnCameraIdleListener { binding.tripDetailTalkBack.refresh() }
+        mapLibreMap.addOnMapClickListener { onMapClick(mapLibreMap.projection.toScreenLocation(it)) }
+    }
+
+    /** The location dot with the Google map's button that shows it, given the permission. */
+    private fun enableMyLocation(map: MapLibreMap, style: Style) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val component = map.locationComponent
+        component.activateLocationComponent(
+            LocationComponentActivationOptions.builder(this, style)
+                // As the Google map's dot: under the stops, and always blue.
+                .locationComponentOptions(LocationComponentOptions.builder(this).enableStaleState(false).layerBelow(DOT_LAYER).build())
+                .build()
+        )
+        component.isLocationComponentEnabled = true
+        component.renderMode = RenderMode.COMPASS
+        binding.tripDetailLocationButton.isVisible = true
+    }
+
+    /** As the Google map's button: centers the location, and the map stops fitting what the sheet picked. */
+    private fun showMyLocation() {
+        val location = map?.locationComponent?.lastKnownLocation
+        if (location == null) {
+            Toast.makeText(this, R.string.no_location, Toast.LENGTH_SHORT).show()
+            return
+        }
+        focus = null
+        highlightFocusedStop()
+        map?.animateCamera(CameraUpdateFactory.newLatLng(LatLng(location.latitude, location.longitude)))
+    }
+
+    /** The attribution rides on the sheet; it fades out under the bar as the sheet rises to full height over the map. */
+    private fun fadeAttribution() {
+        val attribution = binding.tripDetailAttribution
+        val room = binding.tripDetailSheet.top - binding.tripDetailToolbar.height - attribution.height
+        attribution.alpha = (room.toFloat() / attribution.height.coerceAtLeast(1)).coerceIn(0f, 1f)
     }
 
     /** The sheet's summary height ends just below the summary card's summary, at most 0.8 of the half height. */
     private fun updateSheetHeights() {
         val toolbarHeight = binding.tripDetailToolbar.height
         if (behavior.expandedOffset != toolbarHeight) behavior.expandedOffset = toolbarHeight
+        map?.uiSettings?.setCompassMargins(bars.left + dp(8), toolbarHeight + dp(8), bars.right + dp(8), 0)
         val list = binding.tripDetailList
         // The sheet runs under the navigation bar, and fully expanded it ends the bar's height below the screen; its
         // list scrolls clear of both.
@@ -284,13 +373,54 @@ class TripDetailActivity : AppCompatActivity() {
 
     // Route
 
-    private fun drawRoute(map: GoogleMap, journey: Journey) {
-        drawLines(map, journey)
-        pins.forEach(Marker::remove)
+    /** The route's sources and layers, empty until a journey is drawn; pins over dots over rides over walks. */
+    private fun Style.Builder.routeLayers() {
+        val surface = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
+        withSource(GeoJsonSource(LINES))
+        withSource(GeoJsonSource(DOTS))
+        withSource(GeoJsonSource(PINS))
+        withLayer(
+            LineLayer(WALK_LAYER, LINES).withFilter(eq(get(KIND), WALK)).withProperties(
+                lineColor(getColor(R.color.table_grey)), lineWidth(5f),
+                // Round dots 9 dp apart, in line widths.
+                lineDasharray(arrayOf(0f, (5f + 9f) / 5f)), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            )
+        )
+        withLayer(
+            LineLayer(CASING_LAYER, LINES).withFilter(eq(get(KIND), RIDE)).withProperties(
+                lineColor(surface), lineWidth(9f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            )
+        )
+        withLayer(
+            LineLayer(RIDE_LAYER, LINES).withFilter(eq(get(KIND), RIDE)).withProperties(
+                lineColor(toColor(get(COLOR))), lineWidth(5f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            )
+        )
+        // A ring in the line's color, or a larger filled dot on top while selected.
+        val selected = eq(get(SELECTED), literal(true))
+        withLayer(
+            CircleLayer(DOT_LAYER, DOTS).withProperties(
+                circleRadius(switchCase(selected, literal(6f), literal(3f))),
+                circleColor(switchCase(selected, toColor(get(COLOR)), literal(ColorUtils.colorToRgbaString(surface)))),
+                circleStrokeWidth(switchCase(selected, literal(3f), literal(2f))),
+                circleStrokeColor(switchCase(selected, literal(ColorUtils.colorToRgbaString(surface)), toColor(get(COLOR)))),
+                circleSortKey(switchCase(selected, literal(1f), literal(0f))),
+            )
+        )
+        withLayer(
+            SymbolLayer(PIN_LAYER, PINS).withProperties(
+                iconImage(get(ICON)), iconAnchor(Property.ICON_ANCHOR_BOTTOM), iconAllowOverlap(true), iconIgnorePlacement(true),
+            )
+        )
+    }
+
+    private fun drawRoute(style: Style, journey: Journey) {
+        drawLines(style, journey)
+        pins.forEach { pin -> pin.icon?.let(style::removeImage) }
         pins.clear()
-        dots.forEach { it.marker.remove() }
         dots.clear()
         highlighted = null
+        callout?.hide()
         val grey = getColor(R.color.table_grey)
         val white = getColor(R.color.white)
         val dark = isDarkTheme(resources)
@@ -301,12 +431,12 @@ class TripDetailActivity : AppCompatActivity() {
                 val start = part.startStopGps
                 if (index == 0 && start != null) {
                     val name = part.startStopName.orEmpty()
-                    addPin(map, start, name, null, R.drawable.ic_directions_walk, grey, white, getString(R.string.trip_detail_pin_start, name))
+                    addPin(style, start, name, null, R.drawable.ic_directions_walk, grey, white, getString(R.string.trip_detail_pin_start, name))
                 }
                 val end = part.endStopGps
                 if (index == parts.lastIndex && end != null) {
                     val name = part.endStopName.orEmpty()
-                    addPin(map, end, name, null, R.drawable.ic_flag, grey, white, getString(R.string.trip_detail_pin_destination, name))
+                    addPin(style, end, name, null, R.drawable.ic_flag, grey, white, getString(R.string.trip_detail_pin_destination, name))
                 }
                 return@forEachIndexed
             }
@@ -316,56 +446,59 @@ class TripDetailActivity : AppCompatActivity() {
             // Where a stop has no platform letter, as at train stations.
             val vehicle = vehicleIcon(line)
             part.stops.orEmpty().drop(1).dropLast(1).forEach { stop ->
-                stop.gps?.let { gps ->
-                    dots += StopDot(
-                        map.addMarker(
-                            MarkerOptions().position(gps.latLng).title(stop.name).icon(dotIcon(color, selected = false))
-                                .anchor(0.5f, 0.5f).zIndex(DOT_Z),
-                        ) ?: return@let,
-                        color,
-                    )
-                }
+                val gps = stop.gps ?: return@forEach
+                val name = stop.name.orEmpty()
+                dots += Mark(gps.latLng, name, name, dp(5).toFloat(), null, color)
             }
             part.startStopGps?.let { gps ->
                 val name = part.startStopName.orEmpty()
                 val label = getString(R.string.trip_detail_pin_board, line, name) + platformSpoken(part.startStopCode)
-                addPin(map, gps, name, part.startStopCode, vehicle, color, glyphColor, label)
+                addPin(style, gps, name, part.startStopCode, vehicle, color, glyphColor, label)
             }
             part.endStopGps?.let { gps ->
                 val name = part.endStopName.orEmpty()
                 val label = getString(R.string.trip_detail_pin_get_off, line, name) + platformSpoken(part.endStopCode)
-                addPin(map, gps, name, part.endStopCode, vehicle, color, glyphColor, label)
+                addPin(style, gps, name, part.endStopCode, vehicle, color, glyphColor, label)
             }
         }
+        style.getSourceAs<GeoJsonSource>(PINS)?.setGeoJson(FeatureCollection.fromFeatures(pins.map { pin ->
+            Feature.fromGeometry(pin.point.toPoint()).apply { addStringProperty(ICON, pin.icon) }
+        }))
+        showDots(style)
         highlightFocusedStop()
+        binding.tripDetailTalkBack.refresh()
     }
 
-    /** Walks dotted grey; rides in their line's colour over a casing, along the roads and tracks once their shape loaded. */
-    private fun drawLines(map: GoogleMap, journey: Journey) {
-        lines.forEach(Polyline::remove)
-        lines.clear()
-        val density = resources.displayMetrics.density
-        val dark = isDarkTheme(resources)
-        val casing = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
-        val parts = journey.parts
-        parts.indices.forEach { index ->
-            val part = parts[index]
-            val points = partPoints(parts, index).takeIf { it.size > 1 } ?: return@forEach
-            fun line(path: List<StopGps>, @ColorInt color: Int, width: Float, zIndex: Float) = PolylineOptions()
-                .addAll(path.map { it.latLng }).color(color).width(width * density).zIndex(zIndex)
-                .startCap(RoundCap()).endCap(RoundCap()).jointType(JointType.ROUND)
-            if (part.isWalk) {
-                lines += map.addPolyline(line(points, getColor(R.color.table_grey), 5f, WALK_Z).pattern(listOf(Dot(), Gap(9 * density))))
-                return@forEach
+    private fun showDots(style: Style) {
+        style.getSourceAs<GeoJsonSource>(DOTS)?.setGeoJson(FeatureCollection.fromFeatures(dots.map { dot ->
+            Feature.fromGeometry(dot.point.toPoint()).apply {
+                addStringProperty(COLOR, ColorUtils.colorToRgbaString(dot.color))
+                addBooleanProperty(SELECTED, dot === highlighted)
             }
-            val path = part.shapeEndpoint?.let(drawnShapes::get)?.path(part.stops.orEmpty().mapNotNull { it.gps }) ?: points
-            lines += map.addPolyline(line(path, casing, 9f, CASING_Z))
-            lines += map.addPolyline(line(path, getColor(getLineColor(part.routeShortName.orEmpty(), dark)), 5f, RIDE_Z))
-        }
+        }))
     }
+
+    /** Walks dotted grey; rides in their line's color over a casing, along the roads and tracks once their shape loaded. */
+    private fun drawLines(style: Style, journey: Journey) {
+        val dark = isDarkTheme(resources)
+        val parts = journey.parts
+        val lines = parts.indices.mapNotNull { index ->
+            val part = parts[index]
+            val points = partPoints(parts, index).takeIf { it.size > 1 } ?: return@mapNotNull null
+            if (part.isWalk) return@mapNotNull line(points).apply { addStringProperty(KIND, WALK) }
+            val path = part.shapeEndpoint?.let(drawnShapes::get)?.path(part.stops.orEmpty().mapNotNull { it.gps }) ?: points
+            line(path).apply {
+                addStringProperty(KIND, RIDE)
+                addStringProperty(COLOR, ColorUtils.colorToRgbaString(getColor(getLineColor(part.routeShortName.orEmpty(), dark))))
+            }
+        }
+        style.getSourceAs<GeoJsonSource>(LINES)?.setGeoJson(FeatureCollection.fromFeatures(lines))
+    }
+
+    private fun line(path: List<StopGps>) = Feature.fromGeometry(LineString.fromLngLats(path.map { Point.fromLngLat(it.lon, it.lat) }))
 
     private fun addPin(
-        map: GoogleMap,
+        style: Style,
         gps: StopGps,
         name: String,
         platform: String?,
@@ -374,20 +507,21 @@ class TripDetailActivity : AppCompatActivity() {
         @ColorInt glyphColor: Int,
         label: String,
     ) {
-        map.addMarker(
-            MarkerOptions().position(gps.latLng).title(name).contentDescription(label).zIndex(PIN_Z)
-                .icon(pinIcon(color, glyphColor, platform, glyph)).anchor(0.5f, PIN_ANCHOR),
-        )?.let(pins::add)
+        val icon = pinIcon(color, glyphColor, platform, glyph)
+        val id = "pin-${pins.size}"
+        style.addImage(id, icon)
+        pins += Mark(gps.latLng, name, label, icon.height.toFloat(), id, color)
     }
 
     /** A balloon in the line's colour with the platform letter, or [glyph] without one; its tip on the stop. */
-    private fun pinIcon(@ColorInt color: Int, @ColorInt glyphColor: Int, letter: String?, @DrawableRes glyph: Int): BitmapDescriptor {
+    private fun pinIcon(@ColorInt color: Int, @ColorInt glyphColor: Int, letter: String?, @DrawableRes glyph: Int): Bitmap {
         val density = resources.displayMetrics.density
         val radius = 15 * density
         val stroke = 2 * density
         val size = (2 * (radius + stroke)).roundToInt()
         val height = (size / (1 - PIN_TIP)).roundToInt()
-        val bitmap = createBitmap(size, height)
+        // Ends at the tip, which the map anchors on the stop.
+        val bitmap = createBitmap(size, (height * PIN_ANCHOR).roundToInt())
         val canvas = Canvas(bitmap)
         val cx = size / 2f
         val cy = size / 2f
@@ -421,25 +555,7 @@ class TripDetailActivity : AppCompatActivity() {
                 icon.draw(canvas)
             }
         }
-        return BitmapDescriptorFactory.fromBitmap(bitmap)
-    }
-
-    /** A ring in the line's colour, or a larger filled dot while selected. */
-    private fun dotIcon(@ColorInt color: Int, selected: Boolean): BitmapDescriptor {
-        val density = resources.displayMetrics.density
-        val surface = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
-        val size = (if (selected) 18 else 10) * density
-        val ring = (if (selected) 3 else 2) * density
-        val bitmap = createBitmap(size.roundToInt(), size.roundToInt())
-        val canvas = Canvas(bitmap)
-        val radius = (size - ring) / 2
-        canvas.drawCircle(size / 2, size / 2, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = if (selected) color else surface })
-        canvas.drawCircle(size / 2, size / 2, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = if (selected) surface else color
-            style = Paint.Style.STROKE
-            strokeWidth = ring
-        })
-        return BitmapDescriptorFactory.fromBitmap(bitmap)
+        return bitmap
     }
 
     // Focus
@@ -465,48 +581,75 @@ class TripDetailActivity : AppCompatActivity() {
         if (resting == BottomSheetBehavior.STATE_EXPANDED) return
         val width = binding.root.width
         val height = binding.root.height
-        // Below the attribution while it shows, so the map's own controls stay clear of it.
-        val attribution = binding.tripDetailAttribution
-        val top = binding.tripDetailToolbar.height + if (attribution.isVisible) attribution.height + dp(8) else 0
+        val top = binding.tripDetailToolbar.height
         val bottom = if (resting == BottomSheetBehavior.STATE_COLLAPSED) behavior.peekHeight else (height * behavior.halfExpandedRatio).roundToInt()
         val room = min(width - bars.left - bars.right, height - top - bottom)
         if (room <= 0) return
-        map.setPadding(bars.left, top, bars.right, bottom)
-        val bounds = LatLngBounds.builder().apply { points.forEach { include(it.latLng) } }.build()
+        val stops = points.map { it.latLng }
+        val center = stops.singleOrNull() ?: LatLngBounds.Builder().includes(stops).build().center
         // Keep at least ~300 m around a stop or a short change.
-        val center = bounds.center
-        val fitted = listOf(0.0, 90.0, 180.0, 270.0).fold(bounds) { box, heading ->
-            box.including(SphericalUtil.computeOffset(center, 150.0, heading))
-        }
-        val update = CameraUpdateFactory.newLatLngBounds(fitted, min(dp(48), room / 4))
+        val fitted = LatLngBounds.Builder().includes(
+            stops + listOf(center.offset(150.0, 0.0), center.offset(-150.0, 0.0), center.offset(0.0, 150.0), center.offset(0.0, -150.0))
+        ).build()
+        val margin = min(dp(48), room / 4)
+        val update = CameraUpdateFactory.newLatLngBounds(fitted, bars.left + margin, top + margin, bars.right + margin, bottom + margin)
         if (animated) map.animateCamera(update) else map.moveCamera(update)
     }
 
     /** Selects the pin or dot of the stop picked in the sheet, and deselects it once the map shows something else. */
     private fun highlightFocusedStop() {
-        // The sheet's stop lists and the journey's ends may place a stop a few metres apart.
+        // The sheet's stop lists and the journey's ends may place a stop a few meters apart.
         val point = (focus as? MapFocus.StopAt)?.gps?.latLng
         val nearest = point?.let { target ->
-            (pins + dots.map { it.marker })
-                .map { it to SphericalUtil.computeDistanceBetween(it.position, target) }
+            (pins + dots)
+                .map { it to it.point.distanceTo(target) }
                 .filter { it.second < 30 }
                 .minByOrNull { it.second }?.first
         }
         if (nearest == highlighted) return
-        highlighted?.let { marker -> select(marker, false) }
-        nearest?.let { marker -> select(marker, true) }
+        val previous = highlighted
         highlighted = nearest
+        // A pin shows its name; a dot grows.
+        if (previous?.icon != null && callout?.point == previous.point) callout?.hide()
+        if (nearest?.icon != null) callout?.show(nearest.point, nearest.name, nearest.lift)
+        if (previous?.icon == null || nearest?.icon == null) style?.let(::showDots)
     }
 
-    private fun select(marker: Marker, selected: Boolean) {
-        val dot = dots.firstOrNull { it.marker == marker }
-        when {
-            dot != null -> {
-                marker.setIcon(dotIcon(dot.color, selected))
-                marker.zIndex = if (selected) SELECTED_DOT_Z else DOT_Z
+    /** As the Google map's markers: a tapped pin or dot shows its name and comes to the center; elsewhere hides it. */
+    private fun onMapClick(screen: PointF): Boolean {
+        val map = map ?: return false
+        val slop = dp(8).toFloat()
+        val area = RectF(screen.x - slop, screen.y - slop, screen.x + slop, screen.y + slop)
+        val hit = if (style == null) null else {
+            map.queryRenderedFeatures(area, PIN_LAYER).firstNotNullOfOrNull { feature ->
+                pins.firstOrNull { it.icon == feature.getStringProperty(ICON) }
+            } ?: map.queryRenderedFeatures(area, DOT_LAYER).firstNotNullOfOrNull { feature ->
+                val point = feature.geometry() as? Point ?: return@firstNotNullOfOrNull null
+                dots.firstOrNull { it.point.latitude == point.latitude() && it.point.longitude == point.longitude() }
             }
-            selected -> marker.showInfoWindow()
-            else -> marker.hideInfoWindow()
+        }
+        if (hit == null) callout?.hide() else showMark(hit)
+        return hit != null
+    }
+
+    private fun showMark(mark: Mark) {
+        callout?.show(mark.point, mark.name, mark.lift)
+        map?.animateCamera(CameraUpdateFactory.newLatLng(mark.point))
+    }
+
+    /** The pins and dots on screen, for TalkBack. */
+    private fun talkBackTargets(): List<MapTalkBackView.Target> {
+        val map = map ?: return emptyList()
+        val view = binding.tripDetailTalkBack
+        val screen = Rect(0, 0, view.width, view.height)
+        return (dots + pins).mapNotNull { mark ->
+            val at = map.projection.toScreenLocation(mark.point)
+            val x = at.x.roundToInt()
+            val y = at.y.roundToInt()
+            val half = if (mark.icon == null) dp(12) else (mark.lift / 2).roundToInt()
+            val bounds = if (mark.icon == null) Rect(x - half, y - half, x + half, y + half) else Rect(x - half, y - mark.lift.roundToInt(), x + half, y)
+            if (!Rect.intersects(bounds, screen)) return@mapNotNull null
+            MapTalkBackView.Target(mark.label, bounds) { showMark(mark) }
         }
     }
 
@@ -514,16 +657,31 @@ class TripDetailActivity : AppCompatActivity() {
 
     private val StopGps.latLng get() = LatLng(lat, lon)
 
+    private fun LatLng.toPoint() = Point.fromLngLat(longitude, latitude)
+
+    /** [north] and [east] meters away. */
+    private fun LatLng.offset(north: Double, east: Double) =
+        LatLng(latitude + north / METERS_PER_DEGREE, longitude + east / (METERS_PER_DEGREE * cos(Math.toRadians(latitude))))
+
     companion object {
         /** The share of a pin's bitmap below its balloon, down to the tip. */
         private const val PIN_TIP = 0.25f
         private const val PIN_ANCHOR = 0.97f
-        private const val WALK_Z = 1f
-        private const val CASING_Z = 2f
-        private const val RIDE_Z = 3f
-        private const val DOT_Z = 4f
-        private const val SELECTED_DOT_Z = 5f
-        private const val PIN_Z = 6f
+        private const val METERS_PER_DEGREE = 111_320.0
+        private const val LINES = "lines"
+        private const val DOTS = "dots"
+        private const val PINS = "pins"
+        private const val WALK_LAYER = "walks"
+        private const val CASING_LAYER = "casings"
+        private const val RIDE_LAYER = "rides"
+        private const val DOT_LAYER = "dots"
+        private const val PIN_LAYER = "pins"
+        private const val KIND = "kind"
+        private const val WALK = "walk"
+        private const val RIDE = "ride"
+        private const val COLOR = "color"
+        private const val SELECTED = "selected"
+        private const val ICON = "icon"
         private val STABLE_STATES = setOf(
             BottomSheetBehavior.STATE_COLLAPSED, BottomSheetBehavior.STATE_HALF_EXPANDED, BottomSheetBehavior.STATE_EXPANDED,
         )

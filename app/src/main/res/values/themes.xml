@@ -46,4 +46,20 @@
     <style name="Theme.Transi.AppBarOverlay" parent="ThemeOverlay.AppCompat.Dark.ActionBar" tools:keep="@style/Theme_Transi_AppBarOverlay" />
 
     <style name="Theme.Transi.PopupOverlay" parent="ThemeOverlay.AppCompat.Light" tools:keep="@style/Theme_Transi_PopupOverlay" />
+
+    <!-- The tiles' credit in the map's bottom start corner: small, no box, a halo keeps it legible on busy tiles. The
+         padding makes its links easier to hit. -->
+    <style name="Widget.Transi.MapAttribution" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:paddingVertical">6dp</item>
+        <item name="android:text">@string/map_attribution</item>
+        <item name="android:textSize">10sp</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:textColorLink">?attr/colorPrimary</item>
+        <item name="android:shadowColor">?attr/colorSurface</item>
+        <item name="android:shadowRadius">4</item>
+        <item name="android:visibility">gone</item>
+    </style>
 </resources>

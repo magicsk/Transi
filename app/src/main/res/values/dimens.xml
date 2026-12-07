@@ -1,3 +1,5 @@
 <resources>
     <dimen name="text_margin">16dp</dimen>
+    <!-- MapCallout's tip below its bubble. -->
+    <dimen name="map_callout_tip">6dp</dimen>
 </resources>

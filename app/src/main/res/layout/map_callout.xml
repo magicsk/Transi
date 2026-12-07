@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MapCallout's bubble at the map's top start; the callout moves it over its point. As high as the sheets, which cover it. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="top|start"
+    android:background="@drawable/map_callout"
+    android:elevation="1dp"
+    android:fontFamily="@font/roboto_medium"
+    android:maxWidth="240dp"
+    android:paddingStart="12dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="12dp"
+    android:textColor="@color/black"
+    android:textSize="15sp"
+    android:visibility="gone" />

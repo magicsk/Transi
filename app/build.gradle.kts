@@ -30,7 +30,6 @@ android {
         listOf("IDSBK_API_KEY", "THUNDERFOREST_API_KEY", "R_API_KEY", "R_API_URL").forEach { key ->
             buildConfigField("String", key, "\"${localProps.getProperty(key, "")}\"")
         }
-        manifestPlaceholders["GOOGLE_MAPS_API_KEY"] = localProps.getProperty("GOOGLE_MAPS_API_KEY", "")
     }
     buildFeatures {
         viewBinding = true
@@ -84,8 +83,7 @@ dependencies {
 
     implementation("com.github.bumptech.glide:glide:5.0.9")
 
-    implementation("com.google.android.gms:play-services-maps:20.0.0")
-    implementation("com.google.maps.android:android-maps-utils:6.0.0")
+    implementation("org.maplibre.gl:android-sdk-opengl:13.7.1")
 
     implementation("com.google.android.flexbox:flexbox:3.0.0")
     implementation("com.github.cachapa:ExpandableLayout:2.9.2")

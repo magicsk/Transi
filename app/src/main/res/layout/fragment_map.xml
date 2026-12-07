@@ -6,24 +6,25 @@
 
     <androidx.fragment.app.FragmentContainerView
         android:id="@+id/mapContainer"
-        android:name="com.google.android.gms.maps.SupportMapFragment"
+        android:name="org.maplibre.android.maps.SupportMapFragment"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Shown with the Thunderforest tiles; top end, clear of the sheet and the button (MapFragment adds the status bar). -->
+    <eu.magicsk.transi.util.MapTalkBackView
+        android:id="@+id/mapTalkBack"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <include
+        android:id="@+id/mapCallout"
+        layout="@layout/map_callout" />
+
+    <!-- Shown with the Thunderforest tiles; bottom start, clear of the button, under the sheet. -->
     <TextView
         android:id="@+id/mapAttribution"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|end"
-        android:layout_margin="8dp"
-        android:background="@drawable/round_shape_50"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="2dp"
-        android:text="@string/map_attribution"
-        android:textAppearance="?attr/textAppearanceLabelSmall"
-        android:textColor="?attr/colorOnSurfaceVariant"
-        android:visibility="gone" />
+        style="@style/Widget.Transi.MapAttribution"
+        android:layout_gravity="bottom|start"
+        android:layout_marginEnd="88dp" />
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/mapLocationButton"
