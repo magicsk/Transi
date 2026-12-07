@@ -331,6 +331,26 @@ class OfflineRoutingEngineTest {
     }
 
     @Test
+    fun arrivingJustAfterMidnightTakesTheNightTripsOfTheServiceDayBefore() {
+        // The service day before runs past midnight: 24:05 is 0:05. From home, 5 minutes' walk from Alpha.
+        val night = listOf(trip("N", 0 to at(23, 35), 4 to at(23, 54)), trip("N", 0 to at(24, 5), 4 to at(24, 24)))
+        val evening = listOf(trip("1", 0 to at(22, 20), 4 to at(22, 42)))
+        val planner = planner(evening + night, serviceDay = day.minusDays(1))
+        val arriving = planner.find(home, named("Gamma"), time(0, 37), arrival = true)!!
+        // In arrival order, so the latest, closest to the time asked for, come last.
+        assertEquals(
+            listOf("22:15:00 → 22:42:00", "23:30:00 → 23:54:00", "00:00:00 → 00:24:00"),
+            arriving.journeys.map { "${clock.format(it.parts.first().startDeparture)} → ${clock.format(it.parts.last().endArrival)}" },
+        )
+        assertEquals(OfflineNextPage(time(0, 37)), arriving.next)
+        // Leaving before midnight finds them too.
+        assertEquals(
+            listOf("23:30:00", "00:00:00"),
+            planner.find(home, named("Gamma"), time(23, 0, day.minusDays(1)))!!.journeys.map { clock.format(it.parts.first().startDeparture) },
+        )
+    }
+
+    @Test
     fun aNameTheTimetablesLackTakesTheStopsAroundWhereItWasPicked() {
         val planner = planner(listOf(trip("1", 0 to at(8, 10), 4 to at(8, 30))))
         // No stop of that name: the place it was picked at, with the walk from it.

@@ -38,6 +38,10 @@ class OfflineTimetableServerTest {
         val arrival: Boolean = false,
         /** The server answer of the next page, after the first page's [OfflineJourneys.next]. */
         val nextPage: String? = null,
+        /** Latitude and longitude of a place end, which [from] or [to] then labels. */
+        val fromPoint: Pair<Double, Double>? = null,
+        val toPoint: Pair<Double, Double>? = null,
+        val maxWalk: Int = 15,
     )
 
     private val queries = listOf(
@@ -47,6 +51,29 @@ class OfflineTimetableServerTest {
         // 14 December is past the trains feed: the server plans it only as a next page (`continuing`), without trains.
         Query("hlavna-senec-continuing", "Hlavná stanica", "Senec, Žel. stanica", "2026-12-14T08:00:00+01:00"),
         Query("hlavna-senec-1210", "Hlavná stanica", "Senec, Žel. stanica", "2026-12-10T08:00:00+01:00"),
+        // Arriving by 0:37 takes the night buses of the service day before as well. The server answers for place ends
+        // come from its planner (api feat/transi-trip-coordinates) run on these databases.
+        Query(
+            "location-hronska-arrival-0037", "Current location", "Hronská", "2026-12-08T00:37:00+01:00", arrival = true,
+            nextPage = "location-hronska-arrival-0037-page2", fromPoint = 48.1486 to 17.1077,
+        ),
+        Query(
+            "location-hronska-departure-2350", "Current location", "Hronská", "2026-12-07T23:50:00+01:00",
+            fromPoint = 48.1486 to 17.1077,
+        ),
+        Query(
+            "location-hronska-departure-0010", "Current location", "Hronská", "2026-12-08T00:10:00+01:00",
+            fromPoint = 48.1486 to 17.1077,
+        ),
+        Query(
+            "hronska-location-departure-2350", "Hronská", "Current location", "2026-12-07T23:50:00+01:00",
+            toPoint = 48.1486 to 17.1077,
+        ),
+        // A stop to a place it can walk to within an hour's limit: searched only from the stops that can beat the walk.
+        Query(
+            "pristavna-place-arrival-walk60", "Prístavná", "Place", "2026-12-14T08:00:00+01:00", arrival = true,
+            toPoint = 48.13999 to 17.13711, maxWalk = 60,
+        ),
     )
 
     @Test
@@ -59,19 +86,22 @@ class OfflineTimetableServerTest {
             var started = System.nanoTime()
             val stops = loadStops(query)
             val stopsMs = elapsed(started)
-            started = System.nanoTime()
-            val network = OfflineNetwork(stops, buildFootpaths(stops.stops, 15))
-            val footpathsMs = elapsed(started)
             val days = HashMap<LocalDate, OfflineDay>()
             val dayLoadMs = HashMap<LocalDate, Long>()
-            val planner = OfflinePlanner(network) { day ->
-                days.getOrPut(day) {
-                    val start = System.nanoTime()
-                    loadDay(query, stops, TIMETABLE_FEEDS.associateWith { services(connection, it, day) }, serviceDayStart(day))
-                        .also { dayLoadMs[day] = elapsed(start) }
+            val planners = HashMap<Int, OfflinePlanner>()
+            fun planner(maxWalk: Int) = planners.getOrPut(maxWalk) {
+                val start = System.nanoTime()
+                val network = OfflineNetwork(stops, buildFootpaths(stops.stops, maxWalk))
+                println("footpaths ($maxWalk min) in ${elapsed(start)} ms")
+                OfflinePlanner(network) { day ->
+                    days.getOrPut(day) {
+                        val started = System.nanoTime()
+                        loadDay(query, stops, TIMETABLE_FEEDS.associateWith { services(connection, it, day) }, serviceDayStart(day))
+                            .also { dayLoadMs[day] = elapsed(started) }
+                    }
                 }
             }
-            println("stops ${stops.stops.size} in $stopsMs ms, footpaths (15 min) in $footpathsMs ms")
+            println("stops ${stops.stops.size} in $stopsMs ms")
 
             // 14 December is past the trains feed, which the planner checks before planning offline.
             val lastTrainsDay = lastTrainsDay(query)
@@ -84,8 +114,11 @@ class OfflineTimetableServerTest {
                 if (!server.exists()) continue
                 val mode = if (q.arrival) ArrivalDeparture.ARRIVAL else ArrivalDeparture.DEPARTURE
                 val date = OffsetDateTime.parse(q.date).toInstant()
+                val from = q.fromPoint?.let { (lat, lon) -> OfflineTripEnd.Point(lat, lon, q.from) } ?: named(stops, q.from)
+                val to = q.toPoint?.let { (lat, lon) -> OfflineTripEnd.Point(lat, lon, q.to) } ?: named(stops, q.to)
+                val planner = planner(q.maxWalk)
                 fun search(page: OfflineNextPage? = null) = runBlocking {
-                    planner.search(named(stops, q.from), named(stops, q.to), date, mode, 3, 1, page, emptyList())!!
+                    planner.search(from, to, date, mode, 3, 1, page, emptyList())!!
                 }
                 started = System.nanoTime()
                 val found = search()
