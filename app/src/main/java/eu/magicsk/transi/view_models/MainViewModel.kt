@@ -12,7 +12,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.magicsk.transi.DeepLink
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.Stops
-import eu.magicsk.transi.data.remote.responses.idsbk.Session
 import eu.magicsk.transi.repository.DataRepository
 import eu.magicsk.transi.repository.IdsbkSession
 import eu.magicsk.transi.util.Prefs
@@ -49,9 +48,6 @@ class MainViewModel @Inject constructor(
      * selects its stop and the Timetables tab opens its line once they can, then [consumeLink] it.
      */
     val pendingLink = MutableLiveData<DeepLink?>()
-
-    private val idsbkSessionData = MutableLiveData<Session?>()
-    val idsbkSession: MutableLiveData<Session?> = idsbkSessionData
 
     private val prefs = Prefs.get(context)
     private val chooser = TableStopChooser(savedState[SAVED_TABLE_STOP_ID]) { prefs.getInt(Prefs.DEFAULT_STOP_ID, -1) }
@@ -120,7 +116,8 @@ class MainViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            idsbkSessionData.value = idsbk.token()?.let(::Session)
+            // Starts the shared IDS BK session early, so the first screen that needs it does not wait.
+            idsbk.token()
         }
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { readCachedStops(context) }

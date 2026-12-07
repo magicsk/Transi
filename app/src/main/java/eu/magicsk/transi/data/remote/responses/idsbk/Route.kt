@@ -9,5 +9,6 @@ data class Route(
     val color: String?,
     val text_color: String?,
     val graphics: Any?,
-    val notes: List<Any>
+    // Transi's server sends neither.
+    val notes: List<Any>?
 )

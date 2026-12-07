@@ -21,19 +21,19 @@ import eu.magicsk.transi.databinding.FragmentTimetableBinding
 import eu.magicsk.transi.timetable.ARG_DATE
 import eu.magicsk.transi.timetable.ARG_DIRECTION_ID
 import eu.magicsk.transi.timetable.ARG_DIRECTION_NAME
-import eu.magicsk.transi.timetable.ARG_OFFLINE
 import eu.magicsk.transi.timetable.ARG_ROUTE_ID
 import eu.magicsk.transi.timetable.ARG_SHORT_NAME
+import eu.magicsk.transi.timetable.ARG_SOURCE
 import eu.magicsk.transi.timetable.ARG_STATION_ID
 import eu.magicsk.transi.timetable.ARG_STATION_NAME
 import eu.magicsk.transi.timetable.ARG_STOP_CODE
 import eu.magicsk.transi.timetable.BRATISLAVA
+import eu.magicsk.transi.timetable.TimetableSource
 import eu.magicsk.transi.timetable.formatServiceTime
 import eu.magicsk.transi.timetable.leftClosedOfflineDatabase
 import eu.magicsk.transi.timetable.nextTripIndex
 import eu.magicsk.transi.timetable.showTimetableError
 import eu.magicsk.transi.util.customizeLineText
-import eu.magicsk.transi.view_models.MainViewModel
 import eu.magicsk.transi.view_models.TimetablesViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -49,7 +49,6 @@ import java.time.format.DateTimeFormatter
  */
 class TimetableFragment : Fragment(R.layout.fragment_timetable) {
     private val viewModel: TimetablesViewModel by activityViewModels()
-    private val mainViewModel: MainViewModel by activityViewModels()
 
     private var binding: FragmentTimetableBinding? = null
     private var adapter: TimetableAdapter? = null
@@ -67,7 +66,7 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
 
     private val routeId get() = requireArguments().getInt(ARG_ROUTE_ID)
     private val shortName get() = requireArguments().getString(ARG_SHORT_NAME).orEmpty()
-    private val offline get() = requireArguments().getBoolean(ARG_OFFLINE)
+    private val source get() = TimetableSource.valueOf(requireArguments().getString(ARG_SOURCE)!!)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -133,7 +132,7 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
     }
 
     private fun load(block: suspend () -> Unit) {
-        if (leftClosedOfflineDatabase(offline, viewModel.isOfflineSource)) return
+        if (leftClosedOfflineDatabase(source, viewModel.isOfflineSource)) return
         job?.cancel()
         loading = true
         error = null
@@ -147,7 +146,7 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
     }
 
     private fun loadDirections() = load {
-        val result = viewModel.directions(routeId, shortName, offline, mainViewModel.idsbkSession.value)
+        val result = viewModel.directions(routeId, shortName, source)
         if (result == null) {
             error = R.string.timetable_directions_error
             return@load
@@ -161,7 +160,7 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
         val direction = directions?.getOrNull(directionIndex) ?: return
         departures = null
         render()
-        val result = viewModel.departures(routeId, shortName, offline, direction, date, mainViewModel.idsbkSession.value)
+        val result = viewModel.departures(routeId, shortName, source, direction, date)
         if (result == null) {
             error = R.string.timetable_error
             return
@@ -256,7 +255,7 @@ class TimetableFragment : Fragment(R.layout.fragment_timetable) {
             Bundle().apply {
                 putInt(ARG_ROUTE_ID, routeId)
                 putString(ARG_SHORT_NAME, shortName)
-                putBoolean(ARG_OFFLINE, offline)
+                putString(ARG_SOURCE, source.name)
                 putInt(ARG_DIRECTION_ID, direction.direction_id)
                 putString(ARG_DIRECTION_NAME, direction.direction)
                 putInt(ARG_STATION_ID, stop.station_id)

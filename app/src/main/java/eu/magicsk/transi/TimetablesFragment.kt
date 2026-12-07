@@ -22,11 +22,12 @@ import com.google.android.flexbox.FlexboxLayout
 import eu.magicsk.transi.data.remote.responses.idsbk.Route
 import eu.magicsk.transi.databinding.FragmentTimetablesBinding
 import eu.magicsk.transi.databinding.TimetablesSectionBinding
-import eu.magicsk.transi.timetable.ARG_OFFLINE
 import eu.magicsk.transi.timetable.ARG_ROUTE_ID
 import eu.magicsk.transi.timetable.ARG_SHORT_NAME
+import eu.magicsk.transi.timetable.ARG_SOURCE
 import eu.magicsk.transi.timetable.TimetableCategory
 import eu.magicsk.transi.timetable.TimetableDownloadState
+import eu.magicsk.transi.timetable.TimetableSource
 import eu.magicsk.transi.timetable.showTimetableError
 import eu.magicsk.transi.timetable.text
 import eu.magicsk.transi.util.customizeLineText
@@ -55,26 +56,24 @@ class TimetablesFragment : Fragment(R.layout.fragment_timetables) {
         mainViewModel.pendingLink.observe(viewLifecycleOwner) { openRequestedLine() }
         viewModel.routesFailed.observe(viewLifecycleOwner) { failed ->
             if (failed) {
-                showTimetableError(
-                    R.string.timetables_error,
-                    onRetry = {
-                        viewModel.dismissRoutesError()
-                        viewModel.loadRoutes(mainViewModel.idsbkSession.value)
-                    },
-                    onCancel = viewModel::dismissRoutesError,
-                )
+                showTimetableError(R.string.timetables_error, onRetry = ::retry, onCancel = viewModel::dismissRoutesError)
             }
         }
-        mainViewModel.idsbkSession.observe(viewLifecycleOwner) { viewModel.loadRoutes(it) }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.downloadState.collect { state ->
                     renderBanner(binding, state)
-                    // Switches the list to the offline database once it is ready, and back when it is closed.
-                    viewModel.loadRoutes(mainViewModel.idsbkSession.value)
+                    // Switches the list to the offline database once it is ready, and back when it is closed; after a
+                    // line from Transi's server failed, to IDS BK's list.
+                    viewModel.loadRoutes()
                 }
             }
         }
+    }
+
+    private fun retry() {
+        viewModel.dismissRoutesError()
+        viewModel.loadRoutes()
     }
 
     private fun renderBanner(binding: FragmentTimetablesBinding, state: TimetableDownloadState) {
@@ -97,11 +96,11 @@ class TimetablesFragment : Fragment(R.layout.fragment_timetables) {
             val section = TimetablesSectionBinding.inflate(layoutInflater, binding.TimetablesSections, true)
             section.TimetablesSectionTitle.setText(category.title)
             ViewCompat.setAccessibilityHeading(section.TimetablesSectionTitle, true)
-            routes.forEach { section.TimetablesSectionLines.addView(lineBadge(it, data.offline)) }
+            routes.forEach { section.TimetablesSectionLines.addView(lineBadge(it, data.source)) }
         }
     }
 
-    private fun lineBadge(route: Route, offline: Boolean): TextView {
+    private fun lineBadge(route: Route, source: TimetableSource): TextView {
         val context = requireContext()
         return TextView(context).apply {
             textSize = 22f
@@ -131,16 +130,16 @@ class TimetablesFragment : Fragment(R.layout.fragment_timetables) {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
-            setOnClickListener { openLine(route, offline) }
+            setOnClickListener { openLine(route, source) }
         }
     }
 
-    private fun openLine(route: Route, offline: Boolean) = findNavController().navigate(
+    private fun openLine(route: Route, source: TimetableSource) = findNavController().navigate(
         R.id.action_navigationTimetables_to_navigationTimetable,
         Bundle().apply {
             putInt(ARG_ROUTE_ID, route.route_id)
             putString(ARG_SHORT_NAME, route.short_name)
-            putBoolean(ARG_OFFLINE, offline)
+            putString(ARG_SOURCE, source.name)
         },
     )
 
@@ -150,6 +149,6 @@ class TimetablesFragment : Fragment(R.layout.fragment_timetables) {
         val line = link.line ?: return
         val data = viewModel.routes.value ?: return
         mainViewModel.consumeLink(link)
-        data.routes.firstOrNull { it.short_name == line }?.let { openLine(it, data.offline) }
+        data.routes.firstOrNull { it.short_name == line }?.let { openLine(it, data.source) }
     }
 }

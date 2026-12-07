@@ -17,13 +17,30 @@ val BRATISLAVA: ZoneId = ZoneId.of("Europe/Bratislava")
 
 const val ARG_ROUTE_ID = "route_id"
 const val ARG_SHORT_NAME = "short_name"
-const val ARG_OFFLINE = "offline"
+const val ARG_SOURCE = "source"
 const val ARG_DIRECTION_ID = "direction_id"
 const val ARG_DIRECTION_NAME = "direction_name"
 const val ARG_STATION_ID = "station_id"
 const val ARG_STATION_NAME = "station_name"
 const val ARG_STOP_CODE = "stop_code"
 const val ARG_DATE = "date"
+
+/**
+ * Where a line came from (iOS Route.Source). Its ids mean something only to that source, so its directions and
+ * departures are always asked from it.
+ */
+enum class TimetableSource { OFFLINE, SERVER, IDSBK }
+
+/**
+ * The sources a line list loads from, the first that answers wins (iOS fetchTimetables): the offline database when it
+ * is the source, else Transi's server with IDS BK as its backup, or IDS BK alone once a line from the server failed. A
+ * loaded list stays while its source is still one of them.
+ */
+fun routeSources(offline: Boolean, serverFailed: Boolean): List<TimetableSource> = when {
+    offline -> listOf(TimetableSource.OFFLINE)
+    serverFailed -> listOf(TimetableSource.IDSBK)
+    else -> listOf(TimetableSource.SERVER, TimetableSource.IDSBK)
+}
 
 enum class TimetableCategory(@StringRes val title: Int) {
     TRAMS(R.string.trams),
@@ -95,8 +112,8 @@ fun Fragment.showWhileViewExists(builder: MaterialAlertDialogBuilder) {
  * A screen opened from the offline database goes back to the line list once that database is no longer the source
  * (deleted, turned off or closed for an update); the list reloads from the current source. True when it left.
  */
-fun Fragment.leftClosedOfflineDatabase(offline: Boolean, offlineSource: Boolean): Boolean {
-    if (!offline || offlineSource) return false
+fun Fragment.leftClosedOfflineDatabase(source: TimetableSource, offlineSource: Boolean): Boolean {
+    if (source != TimetableSource.OFFLINE || offlineSource) return false
     findNavController().popBackStack(R.id.navigationTimetables, false)
     return true
 }

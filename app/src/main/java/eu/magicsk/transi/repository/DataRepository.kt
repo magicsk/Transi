@@ -16,6 +16,7 @@ import eu.magicsk.transi.data.remote.responses.TimetableManifest
 import eu.magicsk.transi.data.remote.responses.idsbk.*
 import eu.magicsk.transi.util.Resource
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
@@ -76,6 +77,24 @@ class DataRepository @Inject constructor(
         }
     }
 
+    // Transi's own timetables; they give up after 10 s so the IDS BK backup answers sooner (iOS MAGIC_API_FALLBACK_TIMEOUT).
+    suspend fun getServerTimetables(): Resource<Timetables> = fallbackCall { api.getTimetableRoutes() }
+
+    suspend fun getServerTimetableDirections(route: Int): Resource<TimetableDirections> =
+        fallbackCall { api.getTimetableRouteDirections(route) }
+
+    suspend fun getServerTimetable(route: Int, directionId: Int, direction: String, date: String): Resource<Timetable> =
+        fallbackCall { api.getTimetableRouteDepartures(route, directionId, direction, date) }
+
+    suspend fun getServerTimetableDetail(
+        route: Int,
+        directionId: Int,
+        direction: String,
+        date: String,
+        stopCode: String,
+    ): Resource<TimetableDetails> =
+        fallbackCall { api.getTimetableRouteStopDepartures(route, directionId, direction, date, stopCode) }
+
     suspend fun getStops(): Resource<Stops> = call { api.getStops() }
 
     suspend fun getStopsVersion(): Resource<StopsVersion> = call { api.getStopsVersion() }
@@ -91,5 +110,12 @@ class DataRepository @Inject constructor(
         throw e
     } catch (e: Exception) {
         Resource.Error("An unknown error occurred. $e")
+    }
+
+    private suspend inline fun <T> fallbackCall(crossinline request: suspend () -> T): Resource<T> =
+        withTimeoutOrNull(FALLBACK_TIMEOUT_MILLIS) { call { request() } } ?: Resource.Error("Timed out")
+
+    private companion object {
+        const val FALLBACK_TIMEOUT_MILLIS = 10_000L
     }
 }

@@ -12,17 +12,17 @@ import eu.magicsk.transi.databinding.TimetableHourItemBinding
 import eu.magicsk.transi.timetable.ARG_DATE
 import eu.magicsk.transi.timetable.ARG_DIRECTION_ID
 import eu.magicsk.transi.timetable.ARG_DIRECTION_NAME
-import eu.magicsk.transi.timetable.ARG_OFFLINE
 import eu.magicsk.transi.timetable.ARG_ROUTE_ID
 import eu.magicsk.transi.timetable.ARG_SHORT_NAME
+import eu.magicsk.transi.timetable.ARG_SOURCE
 import eu.magicsk.transi.timetable.ARG_STATION_ID
 import eu.magicsk.transi.timetable.ARG_STATION_NAME
 import eu.magicsk.transi.timetable.ARG_STOP_CODE
+import eu.magicsk.transi.timetable.TimetableSource
 import eu.magicsk.transi.timetable.groupByHour
 import eu.magicsk.transi.timetable.leftClosedOfflineDatabase
 import eu.magicsk.transi.timetable.showTimetableError
 import eu.magicsk.transi.util.customizeLineText
-import eu.magicsk.transi.view_models.MainViewModel
 import eu.magicsk.transi.view_models.TimetablesViewModel
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -30,7 +30,6 @@ import java.time.LocalDate
 /** A stop's departures of one direction on the chosen day, one row per hour. */
 class TimetableDetailFragment : Fragment(R.layout.fragment_timetable_detail) {
     private val viewModel: TimetablesViewModel by activityViewModels()
-    private val mainViewModel: MainViewModel by activityViewModels()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -45,19 +44,19 @@ class TimetableDetailFragment : Fragment(R.layout.fragment_timetable_detail) {
     }
 
     private fun load(binding: FragmentTimetableDetailBinding, args: Bundle) {
-        if (leftClosedOfflineDatabase(args.getBoolean(ARG_OFFLINE), viewModel.isOfflineSource)) return
+        val source = TimetableSource.valueOf(args.getString(ARG_SOURCE)!!)
+        if (leftClosedOfflineDatabase(source, viewModel.isOfflineSource)) return
         binding.TimetableDetailLoading.isVisible = true
         viewLifecycleOwner.lifecycleScope.launch {
             val minutes = viewModel.stopTimes(
                 routeId = args.getInt(ARG_ROUTE_ID),
                 shortName = args.getString(ARG_SHORT_NAME).orEmpty(),
-                offline = args.getBoolean(ARG_OFFLINE),
+                source = source,
                 directionId = args.getInt(ARG_DIRECTION_ID),
                 directionName = args.getString(ARG_DIRECTION_NAME).orEmpty(),
                 date = LocalDate.ofEpochDay(args.getLong(ARG_DATE)),
                 stationId = args.getInt(ARG_STATION_ID),
                 stopCode = args.getString(ARG_STOP_CODE),
-                session = mainViewModel.idsbkSession.value,
             )
             binding.TimetableDetailLoading.isVisible = false
             if (minutes == null) {
