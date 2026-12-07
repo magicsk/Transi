@@ -49,11 +49,21 @@ class OfflineRoutingEngineTest {
     private fun every(line: String, from: Int, to: Int, first: Int, last: Int, minutes: Int) =
         (first..last step 600).map { trip(line, from to it, to to it + minutes * 60) }
 
-    private fun planner(trips: List<TestTrip>, stops: List<OfflineStop> = this.stops, maxWalk: Int = 10, serviceDay: LocalDate = day) =
-        OfflinePlanner(OfflineNetwork(OfflineStops(stops), buildFootpaths(stops, maxWalk))) { date ->
-            val running = if (date == serviceDay) trips else emptyList()
-            buildDay(serviceDayStart(date), stops.size, running.map { it.trip }, running.map { it.times })
+    /** [trips] run on [serviceDay], [nextDay] the day after, none on other days. */
+    private fun planner(
+        trips: List<TestTrip>,
+        stops: List<OfflineStop> = this.stops,
+        maxWalk: Int = 10,
+        serviceDay: LocalDate = day,
+        nextDay: List<TestTrip> = emptyList(),
+    ) = OfflinePlanner(OfflineNetwork(OfflineStops(stops), buildFootpaths(stops, maxWalk))) { date ->
+        val running = when (date) {
+            serviceDay -> trips
+            serviceDay.plusDays(1) -> nextDay
+            else -> emptyList()
         }
+        buildDay(serviceDayStart(date), stops.size, running.map { it.trip }, running.map { it.times })
+    }
 
     private fun named(name: String, lat: Double = 48.1, lon: Double = LON) =
         OfflineTripEnd.Named(Stop(1, 1, name, "", "", 0, lat, lon, null))
@@ -268,6 +278,55 @@ class OfflineRoutingEngineTest {
         assertEquals(
             listOf("walk Here 08:00:00 → Far 08:07:35"),
             planner(emptyList(), stops).find(from, named("Far"), time(8, 0)).described(),
+        )
+    }
+
+    @Test
+    fun aWalkableTripLeavesOutRidesAsSlowAsTheWalkAndLooksFurtherForFasterOnes() {
+        // The whole walk is 500 s; a ride walks 60 s to and from it.
+        val stops = stops + listOf(stop("Near", 48.5004), stop("Far", 48.5041))
+        val from = OfflineTripEnd.Point(48.5000, LON, "Here")
+        val to = OfflineTripEnd.Point(48.5045, LON, "There")
+        val slow = trip("S", 6 to at(8, 5), 7 to at(8, 15))
+        val fast = trip("F", 6 to at(10, 30), 7 to at(10, 32))
+        val planner = planner(listOf(slow, fast), stops)
+        val ride = "walk Here 10:29:00 → Near 10:30:00 / F Near 10:30:00 → Far 10:32:00 / walk Far 10:32:00 → There 10:33:00"
+        assertEquals(listOf("walk Here 08:00:00 → There 08:08:20", ride), planner.find(from, to, time(8, 0)).described())
+        // No later page has the slow ride either: they too look on to the fast one.
+        assertEquals(listOf(ride), planner.find(from, to, time(8, 4), page = OfflineNextPage(time(8, 4))).described())
+        assertEquals(listOf(ride), planner.find(from, to, time(8, 15), arrival = true, page = OfflineNextPage(time(7, 30))).described())
+    }
+
+    @Test
+    fun noRideIsSearchedWhenWalkingToTheNearestStopsTakesAsLongAsTheWholeWalk() {
+        // 200 m apart, each 100 m from its nearest stop: a ride can't be quicker than the 200 s walk.
+        val stops = stops + listOf(stop("Near", 48.5991), stop("Far", 48.6027))
+        val from = OfflineTripEnd.Point(48.6000, LON, "Here")
+        val to = OfflineTripEnd.Point(48.6018, LON, "There")
+        val planner = planner(listOf(trip("3", 6 to at(8, 1), 7 to at(8, 2))), stops)
+        val first = planner.find(from, to, time(8, 0))!!
+        assertEquals(listOf("walk Here 08:00:00 → There 08:03:20"), first.described())
+        assertEquals(emptyList<String>(), planner.find(from, to, time(8, 0), page = first.next).described())
+    }
+
+    @Test
+    fun theWholeWalkGoesToTheNearestPlatformByDistance() {
+        // Both platforms are within the minute's walk: the one 30 m away, though listed after the one 50 m away.
+        val stops = stops + listOf(stop("Twin", 48.50045, "A"), stop("Twin", 48.50027, "B"))
+        val walk = planner(emptyList(), stops).find(OfflineTripEnd.Point(48.5000, LON, "Here"), named("Twin"), time(8, 0))!!
+            .journeys.single().parts.single()
+        assertEquals("B", walk.endStopCode)
+        assertEquals("08:01:00", clock.format(walk.endArrival))
+    }
+
+    @Test
+    fun aSearchBeforeMidnightCatchesTheNextDaysTripsAWalkAway() {
+        // Three journeys within the hour; the next service day's 0:03 one is boarded after the 5 minute walk from home.
+        val today = listOf(at(23, 10), at(23, 20), at(23, 30)).map { trip("1", 0 to it, 4 to it + 600) }
+        val planner = planner(today, nextDay = listOf(trip("N1", 0 to at(0, 3), 4 to at(0, 13))))
+        assertEquals(
+            listOf("23:05:00", "23:15:00", "23:25:00", "23:58:00"),
+            planner.find(home, named("Gamma"), time(23, 0))!!.journeys.map { clock.format(it.parts.first().startDeparture) },
         )
     }
 
