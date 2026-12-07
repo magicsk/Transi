@@ -41,7 +41,9 @@ import eu.magicsk.transi.data.remote.responses.Stops
 import eu.magicsk.transi.databinding.FragmentTripPlannerBinding
 import eu.magicsk.transi.repository.FollowedTrips
 import eu.magicsk.transi.repository.ScheduledTrips
+import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.util.isActualLocation
+import eu.magicsk.transi.util.plannedStopName
 import eu.magicsk.transi.view_models.MainViewModel
 import eu.magicsk.transi.view_models.TripPlannerState
 import eu.magicsk.transi.view_models.TripPlannerViewModel
@@ -100,7 +102,9 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
             stopList = stops
             viewModel.setStops(stops)
         }
-        mainViewModel.actualLocation.observe(viewLifecycleOwner) { viewModel.onLocationAvailable() }
+        mainViewModel.actualLocation.observe(viewLifecycleOwner) {
+            viewModel.onLocationAvailable(StopGps(lon = it.longitude, lat = it.latitude))
+        }
         viewModel.state.observe(viewLifecycleOwner) { render(binding, pagerAdapter, it) }
         binding.TripPlannerCurrentTrip.setOnClickListener {
             currentTrip?.let { startActivity(TripDetailActivity.intent(requireContext(), it)) }
@@ -173,8 +177,8 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         val searching = binding.tripSearchFragmentLayout.isVisible
         // While the type-ahead is open, the fields hold the filter being typed.
         if (!searching) {
-            binding.editTextFrom.showText(stopName(state.from))
-            binding.editTextTo.showText(stopName(state.to))
+            binding.editTextFrom.showText(endLabel(state.from, state.journeys, isFrom = true))
+            binding.editTextTo.showText(endLabel(state.to, state.journeys, isFrom = false))
         }
         val mode = modeTitle(state)
         ViewCompat.setStateDescription(binding.adPlanBtn, mode)
@@ -329,10 +333,14 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         if (state.arrivalDeparture == ArrivalDeparture.ARRIVAL) R.string.trip_planner_arrival else R.string.trip_planner_departure
     )
 
-    private fun stopName(stop: Stop?) = when {
-        stop == null -> ""
-        stop.isActualLocation -> getString(R.string.trip_planner_current_location)
-        else -> stop.name
+    /** A stop's name; the current location or a place, and the stop a planner that only takes stops planned with. */
+    private fun endLabel(end: Stop?, journeys: List<Journey>?, isFrom: Boolean): String {
+        val name = when {
+            end == null -> return ""
+            end.isActualLocation -> getString(R.string.trip_planner_current_location)
+            else -> end.name
+        }
+        return plannedStopName(end, journeys, isFrom)?.let { getString(R.string.trip_planner_end_near_stop, name, it) } ?: name
     }
 
     private fun EditText.showText(value: String) {

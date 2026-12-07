@@ -60,7 +60,9 @@ class TypeAheadAdapter(
         val (stop, favorite) = getItem(position)
         holder.binding.apply {
             val context = root.context
-            stopName.text = stop.name
+            // A place with its town, as several streets share a name.
+            stopName.text = if (stop.type == "place" && stop.city.isNotEmpty()) "${stop.name}, ${stop.city}" else stop.name
+            root.contentDescription = if (stop.type == "place") context.getString(R.string.trip_planner_place_spoken, stopName.text) else null
             stopName.isSelected = true
             stopFavorite.isVisible = favorite
             directionBtn.isVisible = showDirections && stop.id > 0

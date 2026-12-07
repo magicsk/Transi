@@ -82,12 +82,13 @@ fun toggleFavoriteStop(context: Context, stopId: Int) {
     }
 }
 
-/** Icon and tint for a stop type, as on iOS: bus red, regional bus yellow, train and location blue. */
+/** Icon and tint for a stop type, as on iOS: bus red, regional bus yellow, train and location blue, a place a red pin. */
 fun stopTypeIcon(type: String?): Pair<Int, Int> = when (type) {
     "bus" -> R.drawable.ic_bus to R.color.table_red
     "regio_bus" -> R.drawable.ic_regiobus to R.color.table_yellow
     "train" -> R.drawable.ic_train to R.color.table_blue
     "location" -> R.drawable.ic_location_on to R.color.table_blue
+    "place" -> R.drawable.ic_location_on to R.color.table_red
     "map" -> R.drawable.ic_map to R.color.table_green
     else -> R.drawable.ic_bus to R.color.table_grey
 }

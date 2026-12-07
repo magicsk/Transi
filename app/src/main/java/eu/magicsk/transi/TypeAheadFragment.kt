@@ -36,6 +36,7 @@ import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.Stops
 import eu.magicsk.transi.databinding.FragmentTypeAheadBinding
 import eu.magicsk.transi.util.favoriteStopIds
+import eu.magicsk.transi.util.findPlaces
 import eu.magicsk.transi.util.hasLocationPermission
 import eu.magicsk.transi.util.readCachedStops
 import eu.magicsk.transi.util.sortedByDistance
@@ -264,6 +265,13 @@ class TypeAheadFragment : Fragment() {
                 }
             }
             typeAheadAdapter.submitList((pinned + ordered).map { StopItem(it, it.id in favorites) })
+            if (term.isEmpty() || (origin != "editTextFrom" && origin != "editTextTo")) return@launch
+            // The trip planner also goes to addresses and places: below the best stops, which an address loosely
+            // matches by the hundred, but above the rest.
+            val places = findPlaces(requireContext().applicationContext, query)
+            if (places.isEmpty()) return@launch
+            val stopsWithPlaces = ordered.take(PLACES_AFTER_STOPS) + places + ordered.drop(PLACES_AFTER_STOPS)
+            typeAheadAdapter.submitList((pinned + stopsWithPlaces).map { StopItem(it, it.id in favorites) })
         }
     }
 
@@ -331,5 +339,6 @@ class TypeAheadFragment : Fragment() {
 
     companion object {
         const val ORIGIN_PICKER = "picker"
+        private const val PLACES_AFTER_STOPS = 5
     }
 }

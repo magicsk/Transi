@@ -57,6 +57,9 @@
     </string-array>
     <string name="trip_planner_new_trip_origin">Start new trips from</string>
     <string name="trip_planner_current_location">Current location</string>
+    <!-- The current location or a place, and the stop the trip was planned from or to: "Current location (Hronská)". -->
+    <string name="trip_planner_end_near_stop">%1$s (%2$s)</string>
+    <string name="trip_planner_place_spoken">Address or place: %1$s</string>
     <string-array name="trip_planner_new_trip_origin_entries">
         <item>@string/trip_planner_current_location</item>
     </string-array>

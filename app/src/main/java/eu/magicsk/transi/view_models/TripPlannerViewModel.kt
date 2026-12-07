@@ -28,6 +28,8 @@ import eu.magicsk.transi.timetable.OfflineRoutingEngine
 import eu.magicsk.transi.timetable.TimetableDatabase
 import eu.magicsk.transi.util.PlannerAnswer
 import eu.magicsk.transi.util.PlannerEnd
+import eu.magicsk.transi.util.plannerEnd
+import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.util.nextPlannedDate
 import eu.magicsk.transi.util.planFirstPage
 import eu.magicsk.transi.util.serverTripQuery
@@ -104,6 +106,8 @@ class TripPlannerViewModel @Inject constructor(
     private val actualLocation = Stop(0, 0, appContext.getString(R.string.trip_planner_current_location), "", "location", 0, 0.0, 0.0, null)
     private var stops: List<Stop> = emptyList()
     private var hasLocation = false
+    /** The last fix, which searches from or to the current location plan with. */
+    private var location: StopGps? = null
     private var recentsLoaded = false
     private var persistJob: Job? = null
 
@@ -129,7 +133,8 @@ class TripPlannerViewModel @Inject constructor(
     }
 
     /** The first location fix fills an empty "From" where new trips start from the actual location. */
-    fun onLocationAvailable() {
+    fun onLocationAvailable(gps: StopGps) {
+        location = gps
         hasLocation = true
         fillNewTripOrigin()
         runPendingSearch()
@@ -298,16 +303,18 @@ class TripPlannerViewModel @Inject constructor(
         if (trip == null) requestSearch(record = false)
     }
 
-    /** The ends of [search] for the planners; null without both or without the stops list. */
+    /** The ends of [search] for the planners; null without both, a fix for the current location, or a stop near it. */
     private fun plannerEnds(search: TripPlannerState): Pair<PlannerEnd, PlannerEnd>? {
-        val nearest = stops.nearest() ?: return null
-        fun end(stop: Stop) = if (stop.isActualLocation) PlannerEnd(nearest.name, nearest) else PlannerEnd(stop.name, stop)
-        return end(search.from ?: return null) to end(search.to ?: return null)
+        fun end(stop: Stop?) = stop?.let { plannerEnd(it, location, stops, actualLocation.name) }
+        return (end(search.from) ?: return null) to (end(search.to) ?: return null)
     }
 
     private fun fetch(source: FetchSource) {
         val search = current
-        val (from, to) = plannerEnds(search) ?: return
+        val (from, to) = plannerEnds(search) ?: run {
+            if (source == FetchSource.INITIAL) setState { copy(loading = false, error = TripPlannerError.NO_ROUTES) }
+            return
+        }
         val plannedDate = paging.planned
         if (source == FetchSource.MORE_PLANNED && plannedDate == null) return
         if (source != FetchSource.INITIAL && !pagingSources.add(source)) return

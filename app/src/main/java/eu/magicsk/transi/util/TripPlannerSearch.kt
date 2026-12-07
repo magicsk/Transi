@@ -7,6 +7,7 @@ import eu.magicsk.transi.data.models.BRATISLAVA
 import eu.magicsk.transi.data.models.Journey
 import eu.magicsk.transi.data.models.ServerTripAnswer
 import eu.magicsk.transi.data.remote.responses.Stop
+import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.data.remote.responses.idsbk.RaptorRequest
 import eu.magicsk.transi.data.remote.responses.idsbk.RaptorResponse
 import eu.magicsk.transi.repository.DataRepository
@@ -19,6 +20,10 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
 
 private const val SEARCH_HOURS = 2
 private const val RETRY_SEARCH_HOURS = 8
@@ -31,8 +36,11 @@ enum class FetchSource { INITIAL, MORE_RAPTOR, MORE_IMHD, MORE_PLANNED }
 /** Where the next page of each source starts; [planned] for our server's and the offline timetables' pages. */
 data class PagingDates(val raptor: Instant?, val imhd: Instant?, val planned: Instant? = null)
 
-/** What a search runs between: a stop by its name. */
-data class PlannerEnd(val label: String, val stop: Stop)
+/**
+ * What a search runs between: a stop by its name, or the current location or a place by its [point] and [label], with
+ * the nearest [stop] for the planners that only take stops (the R-API, the I-API and, for now, the offline timetables).
+ */
+data class PlannerEnd(val label: String, val stop: Stop, val point: StopGps? = null)
 
 /** A page of journeys, by who planned it. */
 sealed interface PlannerAnswer {
@@ -89,6 +97,8 @@ fun serverTripQuery(
 ): Map<String, String> = buildMap {
     put("from", from.label)
     put("to", to.label)
+    from.point?.let { put("from_lat", coordinate(it.lat)); put("from_lon", coordinate(it.lon)) }
+    to.point?.let { put("to_lat", coordinate(it.lat)); put("to_lon", coordinate(it.lon)) }
     put("date", isoDateTime(date))
     put("mode", if (arrivalDeparture == ArrivalDeparture.ARRIVAL) "arrival" else "departure")
     put("max_transfers", maxTransfers.toString())
@@ -96,6 +106,9 @@ fun serverTripQuery(
     if (continuing && arrivalDeparture == ArrivalDeparture.ARRIVAL) put("arriving_after", isoDateTime(date))
     if (continuing) put("continuing", "true")
 }
+
+/** Plain decimal degrees, to about 10 cm. */
+private fun coordinate(degrees: Double) = String.format(Locale.ROOT, "%.6f", degrees)
 
 /** ISO 8601 with the Bratislava offset, like 2026-12-07T18:00:00+01:00. */
 fun isoDateTime(date: Instant): String =
@@ -124,11 +137,58 @@ fun nextPlannedDate(date: Instant, journeys: List<Journey>, arrivalDeparture: Ar
     }
 }
 
-/** "Actual position" from the stop pickers (id 0 here, -1 on iOS). */
-val Stop.isActualLocation get() = id <= 0
+/** "Current location" from the stop pickers (id 0 here, -1 on iOS). */
+val Stop.isActualLocation get() = type == "location"
+
+/** An address or place from the stop picker, which the planners plan to or from by its position. */
+val Stop.isPlace get() = type == "place"
+
+/** The current location or a place: a planner end with a position rather than a stop. */
+val Stop.isPoint get() = isActualLocation || isPlace
+
+/**
+ * A place as a planner end (iOS `Stop.place`). The same position always gets the same id, below the current location's
+ * and the stops'. Positions a few meters apart differ; whole degrees apart don't, but places are searched within less.
+ */
+fun placeStop(name: String, city: String, lat: Double, lng: Double): Stop {
+    val (latCell, lngCell) = listOf(lat, lng).map { Math.round(abs(it) * 40_000) % 40_000 }
+    return Stop((-2 - latCell * 40_000 - lngCell).toInt(), 0, name, city, "place", 0, lat, lng, null)
+}
 
 /** The first real stop: the stops list is sorted by distance once the location is known. */
 fun List<Stop>.nearest() = firstOrNull { it.id > 0 }
+
+/** The stop nearest [point] that the R-API and I-API plan with: a real stop with an IDS BK station. */
+fun List<Stop>.nearestTo(point: StopGps): Stop? {
+    val cos = cos(Math.toRadians(point.lat))
+    return filter { it.id > 0 && it.station_id > 0 }
+        .minByOrNull { (it.lat - point.lat).pow(2) + ((it.lng - point.lon) * cos).pow(2) }
+}
+
+/**
+ * [end] for the planners: a stop by its name; the current location ([location], null without a fix) or a place by its
+ * [point][PlannerEnd.point], labelled [currentLocation] or with the place's name, and the stop nearest it for the
+ * planners that only take stops. Null without a position or a stop near it.
+ */
+fun plannerEnd(end: Stop, location: StopGps?, stops: List<Stop>, currentLocation: String): PlannerEnd? {
+    if (!end.isPoint) return PlannerEnd(end.name, end)
+    val point = if (end.isActualLocation) location else StopGps(lon = end.lng, lat = end.lat)
+    point ?: return null
+    val nearest = stops.nearestTo(point) ?: return null
+    return PlannerEnd(if (end.isActualLocation) currentLocation else end.name, nearest, point)
+}
+
+/**
+ * The stop a field for the current location or a place names after it: the one [journeys] were planned from
+ * ([isFrom]) or to by a planner that only takes stops. Null for a stop, before any journeys, and for our server's,
+ * whose walks start or end at the point itself. Never a walk the app made up.
+ */
+fun plannedStopName(end: Stop?, journeys: List<Journey>?, isFrom: Boolean): String? {
+    if (end?.isPoint != true) return null
+    // TODO(offline router merge): the ported router plans from points too, so its o- journeys go without the stop.
+    val journey = journeys?.firstOrNull()?.takeUnless { it.isServer } ?: return null
+    return if (isFrom) journey.parts.firstOrNull()?.startStopName else journey.parts.lastOrNull()?.endStopName
+}
 
 /** The R-API needs both its address and its key from local.properties. */
 val hasRaptorApi get() = BuildConfig.R_API_KEY.isNotEmpty() && BuildConfig.R_API_URL.isNotEmpty()
