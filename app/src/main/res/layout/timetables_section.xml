@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- iOS TimetablesView section: a semibold heading 5 pt above and below its lines. The badges' invisible touch
+     padding (at least 5dp above and below, 7dp beside) makes up the rest of the iOS gaps. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
@@ -10,15 +12,19 @@
         android:id="@+id/TimetablesSectionTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
+        android:layout_marginTop="5dp"
+        android:fontFamily="@font/roboto_medium"
         android:textAppearance="?attr/textAppearanceTitleLarge"
         tools:text="@string/trams" />
 
+    <!-- Pulled out by most of the badges' 7dp side padding, so the first badge sits 27dp in, like the iOS 26 pt.
+         Start and end: a negative layout_marginHorizontal counts as unset. -->
     <com.google.android.flexbox.FlexboxLayout
         android:id="@+id/TimetablesSectionLines"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginStart="-4dp"
+        android:layout_marginEnd="-4dp"
         app:alignItems="center"
         app:flexWrap="wrap" />
 </LinearLayout>

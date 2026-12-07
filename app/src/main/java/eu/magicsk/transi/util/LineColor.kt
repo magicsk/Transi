@@ -101,6 +101,9 @@ fun isCityLine(lineNum: String) =
 /** S and R trains (like "S20", "R 805") and AT lines into Austria. */
 fun isTrain(lineNum: String) = lineNum.startsWith("S") || lineNum.startsWith("R") || lineNum.startsWith("AT")
 
+/** Trains named by category and number, like "Ex 604": the only line names with a space. */
+fun isNamedTrain(lineNum: String) = lineNum.contains(' ')
+
 /** The vehicle a line runs, for where its badge has no room: trains, trams (below line 20), else buses. */
 @DrawableRes
 fun vehicleIcon(lineNum: String): Int = when {

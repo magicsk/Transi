@@ -1,6 +1,7 @@
 package eu.magicsk.transi
 
 import android.content.res.ColorStateList
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
@@ -108,14 +109,18 @@ class TimetablesFragment : Fragment(R.layout.fragment_timetables) {
             // iOS text height, so a one-digit line is a circle.
             includeFontPadding = false
             customizeLineText(this, route.short_name, context, resources)
-            // The badge keeps the iOS shape on every screen; only its touch target grows to 48dp, above and below it,
-            // keeping at least the iOS 5dp around it so rows of large text do not touch.
-            val inset = maxOf(5f.dpToPx(context), (48f.dpToPx(context) - lineHeight - paddingTop - paddingBottom + 1) / 2)
-            val horizontal = paddingLeft
-            val vertical = paddingTop + inset
-            // An inset background replaces the padding with its insets.
-            background = InsetDrawable(background, 0, inset, 0, inset)
-            setPadding(horizontal, vertical, horizontal, vertical)
+            // The badge keeps the iOS shape on every screen; only its touch target grows to 48dp around it. It keeps at
+            // least the iOS 5dp above and below, so rows of large text do not touch, and 7dp beside it: one- and
+            // two-digit badges reach 48dp, and every gap is the same 14dp (iOS 12 pt).
+            measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            val target = 48f.dpToPx(context)
+            val vertical = maxOf(5f.dpToPx(context), (target - measuredHeight + 1) / 2)
+            val horizontal = maxOf(7f.dpToPx(context), (target - measuredWidth + 1) / 2)
+            val padding = Rect(paddingLeft, paddingTop, paddingRight, paddingBottom)
+            // An inset background replaces the padding with its insets; one-digit badges have a fixed width.
+            background = InsetDrawable(background, horizontal, vertical, horizontal, vertical)
+            setPadding(padding.left + horizontal, padding.top + vertical, padding.right + horizontal, padding.bottom + vertical)
+            width = measuredWidth + 2 * horizontal
             foreground = RippleDrawable(
                 ColorStateList.valueOf(ContextCompat.getColor(context, R.color.colorControlHighlight)),
                 null,
@@ -125,7 +130,7 @@ class TimetablesFragment : Fragment(R.layout.fragment_timetables) {
             layoutParams = FlexboxLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(2f.dpToPx(context), 0, 2f.dpToPx(context), 0) }
+            )
             setOnClickListener { openLine(route, offline) }
         }
     }

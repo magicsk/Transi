@@ -84,14 +84,14 @@ fun animatedAlphaChange(from: Float, to: Float, offset: Long, View: View) {
     View.startAnimation(animation)
 }
 
-/** iOS LineText: a capsule below line 20 and for trains, a 4dp rounded rectangle otherwise; one-digit lines share a width. */
+/** iOS LineText: a capsule below line 20 and for trains (named ones too), a 4dp rounded rectangle otherwise; one-digit lines share a width. */
 fun customizeLineText(textView: TextView, lineNum: String, context: Context, resources: Resources) {
     val size = textView.textSize
     val number = lineNum.toIntOrNull() ?: 99
     textView.background = GradientDrawable().apply {
         setColor(ContextCompat.getColor(context, getLineColor(lineNum, isDarkTheme(resources))))
         // GradientDrawable caps the radius at half the height, which makes the capsule.
-        cornerRadius = if (number < 20 || isTrain(lineNum)) size else 4f.dpToPx(context).toFloat()
+        cornerRadius = if (number < 20 || isTrain(lineNum) || isNamedTrain(lineNum)) size else 4f.dpToPx(context).toFloat()
     }
     val vertical = (size * 0.14f).roundToInt()
     val horizontal = (size * if (lineNum == "►") 0.55f else 0.21f).roundToInt()
