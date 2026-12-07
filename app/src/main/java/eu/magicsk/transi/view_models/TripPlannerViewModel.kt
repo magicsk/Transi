@@ -106,6 +106,9 @@ class TripPlannerViewModel @Inject constructor(
     private var recentsLoaded = false
     private var persistJob: Job? = null
 
+    /** The "From" a new trip got from the setting, until someone picks another. */
+    private var filledOrigin: Stop? = null
+
     /** A reopened "Now" search shown at its old time: its next search runs from now. */
     private var restoredNowSearch = false
 
@@ -141,12 +144,13 @@ class TripPlannerViewModel @Inject constructor(
     /** The New trip page: from where new trips start, to nowhere yet, leaving now. */
     fun startNewTrip() {
         restoredNowSearch = false
+        filledOrigin = newTripOrigin()
         generation++
         pagingSources.clear()
         pendingSearch = null
         setState {
             copy(
-                from = newTripOrigin(),
+                from = filledOrigin,
                 to = null,
                 arrivalDeparture = ArrivalDeparture.DEPARTURE,
                 date = Instant.now(),
@@ -176,7 +180,10 @@ class TripPlannerViewModel @Inject constructor(
     /** A new trip without a "From" yet gets one as soon as its origin is known. */
     private fun fillNewTripOrigin() {
         if (current.criteria != null || current.from != null) return
-        newTripOrigin()?.let { origin -> setState { copy(from = origin) } }
+        newTripOrigin()?.let { origin ->
+            filledOrigin = origin
+            setState { copy(from = origin) }
+        }
     }
 
     /**
@@ -231,6 +238,15 @@ class TripPlannerViewModel @Inject constructor(
         // Journeys that expired since the recents loaded are searched again, also while the app kept running.
         val saveDuration = prefs.intPref(Prefs.TRIP_SAVE_DURATION, Prefs.TRIP_SAVE_DURATION_DEFAULT)
         open(search, search.trip.takeUnless { hasTripExpired(search.tripSavedAt, saveDuration, Instant.now()) })
+    }
+
+    /** Back on the planner: a New trip whose "From" nobody changed follows the "Start new trips from" setting. */
+    fun refreshNewTripOrigin() {
+        if (current.criteria != null || current.to != null || current.from != filledOrigin) return
+        val origin = newTripOrigin() ?: return
+        if (origin == current.from) return
+        filledOrigin = origin
+        setState { copy(from = origin) }
     }
 
     /** Infinite scroll: the last journey of a source on screen loads that source's next page. */

@@ -118,6 +118,8 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // Back from Settings, an untouched new trip starts where the setting now says.
+                viewModel.refreshNewTripOrigin()
                 followsDelays = true
                 try {
                     followDelays()
