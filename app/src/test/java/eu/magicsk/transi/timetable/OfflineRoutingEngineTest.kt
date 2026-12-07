@@ -7,6 +7,9 @@ import eu.magicsk.transi.data.remote.responses.PlatformLabel
 import eu.magicsk.transi.data.remote.responses.PlatformLabels
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -145,6 +148,18 @@ class OfflineRoutingEngineTest {
             planner(listOf(direct, toBeta, trip("2", 2 to at(8, 12), 4 to at(8, 26))))
                 .find(named("Alpha"), named("Gamma"), time(7, 55)).described(),
         )
+    }
+
+    @Test
+    fun overlappingSearchesOnTheSameTimetablesAgree() {
+        val planner = planner(every("5", 0, 4, at(6, 0), at(12, 0), 20))
+        val alone = planner.find(named("Alpha"), named("Gamma"), time(8, 0)).described()
+        val together = runBlocking(Dispatchers.Default) {
+            (1..16).map {
+                async { planner.search(named("Alpha"), named("Gamma"), time(8, 0), ArrivalDeparture.DEPARTURE, 3, 1, null, emptyList()) }
+            }.awaitAll()
+        }
+        together.forEach { assertEquals(alone, it.described()) }
     }
 
     @Test
