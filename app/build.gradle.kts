@@ -27,9 +27,17 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // MapLibre's native map engine is ~11 MB per ABI; 32-bit x86 devices are next to none.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+
         listOf("IDSBK_API_KEY", "THUNDERFOREST_API_KEY", "R_API_KEY", "R_API_URL").forEach { key ->
             buildConfigField("String", key, "\"${localProps.getProperty(key, "")}\"")
         }
+    }
+    // The release is one APK for every ABI: compressed native libraries keep its download about 25 MB smaller, and
+    // the installed app smaller too (the device unpacks only its own ABI).
+    packaging {
+        jniLibs { useLegacyPackaging = true }
     }
     buildFeatures {
         viewBinding = true
