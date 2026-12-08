@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.TypeAdapter
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonWriter
+import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.timetable.OFFLINE_JOURNEY_PREFIX
 import java.time.Instant
@@ -28,6 +29,12 @@ data class Journey(
     val zones: List<String>?,
     /** R-API id of the cheapest single ticket that covers the whole journey. */
     val ticketId: Int? = null,
+    /**
+     * Where a trip from or to an address or place starts or ends, as it was picked; null for a stop and for the current
+     * location. Part of [tripKey]; null in journeys saved before it was kept.
+     */
+    val placeStart: StopGps? = null,
+    val placeEnd: StopGps? = null,
 ) {
     val isRaptor get() = id.startsWith(RAPTOR_JOURNEY_PREFIX)
     val isImhd get() = id.startsWith(IMHD_JOURNEY_PREFIX)
@@ -42,18 +49,20 @@ data class Journey(
         }
 
     /**
-     * Which trip this is for following and scheduling: the same rides ([sameRidesKey]) from and to the same places, so
-     * trips on one bus walking on to different addresses stay apart. Worked out from the journey, also a saved one.
+     * Which trip this is for following and scheduling: the same rides ([sameRidesKey]) from and to the same picked
+     * places, so trips on one bus walking on to different addresses stay apart. Where the rider stood when searching
+     * from the current location, or a stop's position filled in later, never counts.
      */
-    val tripKey: List<Any?>
-        get() = sameRidesKey + listOf(
-            parts.firstOrNull()?.takeIf { it.isWalk }?.startStopGps?.rounded,
-            parts.lastOrNull()?.takeIf { it.isWalk }?.endStopGps?.rounded,
-        )
+    val tripKey: List<Any?> get() = sameRidesKey + listOf(placeStart, placeEnd)
 }
 
-/** About 10 m, so the same place planned twice matches. */
-private val StopGps.rounded get() = Math.round(lat * 10_000) to Math.round(lon * 10_000)
+/** These journeys between [from] and [to], with an address or place among them kept as [Journey.placeStart] or [Journey.placeEnd]. */
+fun List<Journey>.withPlaces(from: Stop?, to: Stop?): List<Journey> {
+    val start = from?.takeIf { it.type == "place" }?.let { StopGps(lon = it.lng, lat = it.lat) }
+    val end = to?.takeIf { it.type == "place" }?.let { StopGps(lon = it.lng, lat = it.lat) }
+    if (start == null && end == null) return this
+    return map { it.copy(placeStart = start, placeEnd = end) }
+}
 
 data class Part(
     val startStopName: String?,

@@ -20,6 +20,7 @@ import eu.magicsk.transi.data.models.remember
 import eu.magicsk.transi.data.models.hasTripExpired
 import eu.magicsk.transi.data.models.reopenedTime
 import eu.magicsk.transi.data.models.withJourneys
+import eu.magicsk.transi.data.models.withPlaces
 import eu.magicsk.transi.data.models.restorable
 import eu.magicsk.transi.data.models.searchRunsAt
 import eu.magicsk.transi.data.models.searchId
@@ -435,7 +436,7 @@ class TripPlannerViewModel @Inject constructor(
     private fun onResults(source: FetchSource, answer: PlannerAnswer?, plannedDate: Instant) {
         val initial = source == FetchSource.INITIAL
         val found = when (answer) {
-            null -> emptyList()
+            null -> emptyList<Journey>()
             is PlannerAnswer.Planned -> {
                 paging = paging.copy(
                     planned = answer.next
@@ -447,7 +448,7 @@ class TripPlannerViewModel @Inject constructor(
                 paging = nextPagingDates(source, paging, answer.raptorAnswered, answer.imhd != null, answer.imhdFound.orEmpty())
                 answer.raptor + answer.imhd.orEmpty()
             }
-        }
+        }.withPlaces(current.from, current.to)
         if (initial && found.isEmpty()) {
             // Every source failed, rather than answered without journeys.
             val failed = answer is PlannerAnswer.Online && !answer.raptorAnswered && answer.imhd == null

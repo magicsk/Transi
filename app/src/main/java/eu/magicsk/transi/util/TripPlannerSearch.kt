@@ -7,6 +7,7 @@ import eu.magicsk.transi.data.models.BRATISLAVA
 import eu.magicsk.transi.data.models.Journey
 import eu.magicsk.transi.data.models.Part
 import eu.magicsk.transi.data.models.ServerTripAnswer
+import eu.magicsk.transi.data.models.withPlaces
 import eu.magicsk.transi.data.models.transferBuffers
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
@@ -350,7 +351,7 @@ suspend fun searchJourneys(
             onlineJourneys(repository, idsbk, fromEnd.stop, toEnd.stop, date, date, mode, maxWalk, maxTransfers, minChange, stops)
         },
     )
-    return plannedJourneys(answer, mode)
+    return plannedJourneys(answer, mode).withPlaces(from, to)
 }
 
 /**
