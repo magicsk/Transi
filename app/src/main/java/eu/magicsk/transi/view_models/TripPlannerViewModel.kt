@@ -11,7 +11,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.magicsk.transi.R
 import eu.magicsk.transi.data.models.ArrivalDeparture
-import eu.magicsk.transi.data.models.CACHED_JOURNEY_LIMIT
 import eu.magicsk.transi.data.models.Journey
 import eu.magicsk.transi.data.models.RECENT_SEARCH_LIMIT
 import eu.magicsk.transi.data.models.RecentTripSearch
@@ -20,6 +19,7 @@ import eu.magicsk.transi.data.models.encodeRecentSearches
 import eu.magicsk.transi.data.models.remember
 import eu.magicsk.transi.data.models.hasTripExpired
 import eu.magicsk.transi.data.models.reopenedTime
+import eu.magicsk.transi.data.models.withJourneys
 import eu.magicsk.transi.data.models.restorable
 import eu.magicsk.transi.data.models.searchRunsAt
 import eu.magicsk.transi.data.models.searchId
@@ -105,6 +105,11 @@ class TripPlannerViewModel @Inject constructor(
     private var location: StopGps? = null
     private var recentsLoaded = false
     private var persistJob: Job? = null
+
+    /** The current search's plan, from its first page on; see [SearchPlan]. */
+    private var searchPlan: SearchPlan? = null
+    /** The points a reopened search was planned from and to, for its next pages. */
+    private var reopened: Pair<StopGps?, StopGps?>? = null
 
     /** The "From" a new trip got from the setting, until someone picks another. */
     private var filledOrigin: Stop? = null
@@ -307,6 +312,9 @@ class TripPlannerViewModel @Inject constructor(
 
     /** A search with its searched time, also one that ran "now" while it has its journeys. */
     private fun open(search: RecentTripSearch, trip: List<Journey>?) {
+        // Its journeys page on from where they were searched.
+        searchPlan = null
+        reopened = search.fromPoint to search.toPoint
         val time = search.reopenedTime(trip != null, Instant.now())
         restoredNowSearch = time.restoredNow
         generation++
@@ -329,27 +337,57 @@ class TripPlannerViewModel @Inject constructor(
         if (trip == null) requestSearch(record = false)
     }
 
-    /** The ends of [search] for the planners; null without both, a fix for the current location, or a stop near it. */
-    private fun plannerEnds(search: TripPlannerState): Pair<PlannerEnd, PlannerEnd>? {
-        fun end(stop: Stop?) = stop?.let { plannerEnd(it, location, stops, actualLocation.name) }
-        return (end(search.from) ?: return null) to (end(search.to) ?: return null)
+    /**
+     * What every page of a search is planned with: its ends as resolved when it started (the current location where the
+     * rider was then), its settings and the stops list, so a rider who moves meanwhile pages on from the same place.
+     */
+    private class SearchPlan(
+        val from: PlannerEnd,
+        val to: PlannerEnd,
+        val maxTransfers: Int,
+        val maxWalk: Int,
+        val minChange: Int,
+        val stops: List<Stop>,
+    )
+
+    /**
+     * [search]'s plan, with the current location at [fromPoint] or [toPoint] when known (a reopened search's), else at the
+     * last fix; null without both ends, a position for the current location, or a stop near it.
+     */
+    private fun searchPlan(search: TripPlannerState, fromPoint: StopGps? = null, toPoint: StopGps? = null): SearchPlan? {
+        fun end(stop: Stop?, point: StopGps?) = stop?.let { plannerEnd(it, point ?: location, stops, actualLocation.name) }
+        return SearchPlan(
+            end(search.from, fromPoint) ?: return null,
+            end(search.to, toPoint) ?: return null,
+            prefs.intPref(Prefs.TRIP_MAX_TRANSFERS, Prefs.TRIP_MAX_TRANSFERS_DEFAULT),
+            prefs.intPref(Prefs.TRIP_MAX_WALK_DURATION, Prefs.TRIP_MAX_WALK_DURATION_DEFAULT),
+            prefs.intPref(Prefs.TRIP_MIN_CHANGE_DURATION, Prefs.TRIP_MIN_CHANGE_DURATION_DEFAULT),
+            stops,
+        )
     }
 
     private fun fetch(source: FetchSource) {
         val search = current
-        val (from, to) = plannerEnds(search) ?: run {
+        // A first page plans from where the rider is now; the next pages of the same search from where its first did.
+        val plan = if (source == FetchSource.INITIAL) searchPlan(search) else searchPlan ?: reopened?.let { (fromPoint, toPoint) ->
+            searchPlan(search, fromPoint, toPoint)
+        }
+        if (plan == null) {
             if (source == FetchSource.INITIAL) setState { copy(loading = false, error = TripPlannerError.NO_ROUTES) }
             return
         }
+        searchPlan = plan
+        val from = plan.from
+        val to = plan.to
         val plannedDate = paging.planned
         if (source == FetchSource.MORE_PLANNED && plannedDate == null) return
         if (source != FetchSource.INITIAL && !pagingSources.add(source)) return
-        val stopsSnapshot = stops
+        val stopsSnapshot = plan.stops
         val fetchGeneration = generation
         if (source != FetchSource.INITIAL) setState { copy(loadingMore = true) }
-        val maxTransfers = prefs.intPref(Prefs.TRIP_MAX_TRANSFERS, Prefs.TRIP_MAX_TRANSFERS_DEFAULT)
-        val maxWalk = prefs.intPref(Prefs.TRIP_MAX_WALK_DURATION, Prefs.TRIP_MAX_WALK_DURATION_DEFAULT)
-        val minChange = prefs.intPref(Prefs.TRIP_MIN_CHANGE_DURATION, Prefs.TRIP_MIN_CHANGE_DURATION_DEFAULT)
+        val maxTransfers = plan.maxTransfers
+        val maxWalk = plan.maxWalk
+        val minChange = plan.minChange
         val mode = search.arrivalDeparture
         // A next page continues the offline timetables' list where the last page ended ([OfflineJourneys.next]).
         suspend fun offline(page: Instant?) = offlineRouting.search(
@@ -428,12 +466,13 @@ class TripPlannerViewModel @Inject constructor(
         cacheJourneys(journeys)
     }
 
-    /** The current search's recent keeps its first journeys. */
+    /** The current search's recent keeps its first journeys, with the time and points they were searched for. */
     private fun cacheJourneys(journeys: List<Journey>) {
         val index = current.recents.indexOfFirst { it.id == current.searchId }
         if (index < 0) return
         val recents = current.recents.toMutableList()
-        recents[index] = recents[index].copy(trip = journeys.take(CACHED_JOURNEY_LIMIT), tripSavedAt = Instant.now())
+        val plan = searchPlan
+        recents[index] = recents[index].withJourneys(journeys, current.date, Instant.now(), plan?.from?.point, plan?.to?.point)
         setState { copy(recents = recents) }
         persistRecents()
     }

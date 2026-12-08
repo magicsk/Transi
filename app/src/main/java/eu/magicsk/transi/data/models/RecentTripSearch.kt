@@ -2,6 +2,7 @@ package eu.magicsk.transi.data.models
 
 import com.google.gson.annotations.SerializedName
 import eu.magicsk.transi.data.remote.responses.Stop
+import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import java.time.Duration
 import java.time.Instant
 
@@ -27,6 +28,9 @@ data class RecentTripSearch(
     /** The journeys found, kept for [Prefs.TRIP_SAVE_DURATION][eu.magicsk.transi.util.Prefs.TRIP_SAVE_DURATION]. */
     val trip: List<Journey>? = null,
     val tripSavedAt: Instant? = null,
+    /** Where the current location was when [trip] was searched, which its next pages plan from; null for a stop. */
+    val fromPoint: StopGps? = null,
+    val toPoint: StopGps? = null,
 ) {
     val id get() = searchId(from, to)
 
@@ -36,6 +40,16 @@ data class RecentTripSearch(
 }
 
 fun searchId(from: Stop?, to: Stop?) = "${from?.id}:${to?.id}"
+
+/**
+ * This search with the journeys [trip] found, saved at [savedAt]: searched at [date] (a refreshed "Now" search shows the
+ * time it ran again, not its old one) from and to [fromPoint] and [toPoint], where those were points.
+ */
+fun RecentTripSearch.withJourneys(trip: List<Journey>, date: Instant, savedAt: Instant, fromPoint: StopGps?, toPoint: StopGps?) =
+    copy(
+        trip = trip.take(CACHED_JOURNEY_LIMIT), tripSavedAt = savedAt, arrivalDepartureDate = date,
+        fromPoint = fromPoint, toPoint = toPoint,
+    )
 
 /** A reopened search's time: [date], whether it is [customDate], and [restoredNow] for a "Now" search shown at its old time. */
 data class ReopenedTime(val date: Instant, val customDate: Boolean, val restoredNow: Boolean)
