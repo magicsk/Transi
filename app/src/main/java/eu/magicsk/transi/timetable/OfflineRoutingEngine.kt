@@ -229,7 +229,7 @@ private class ResolvedEnd(val endpoints: List<Endpoint>, val named: List<Int>, v
 }
 
 /** Where the whole walk starts or ends. */
-private class WalkEnd(val name: String, val code: String?, val gps: StopGps)
+private class WalkEnd(val name: String, val code: String?, val gps: StopGps, val isPlace: Boolean = false)
 
 /** The whole way on foot, which takes [seconds]. */
 private class WholeWalk(val start: WalkEnd, val end: WalkEnd, val seconds: Int)
@@ -480,7 +480,7 @@ internal class OfflinePlanner(
         fun nearest(end: ResolvedEnd, place: Place, named: List<Int>): Endpoint? = end.endpoints.filter { it.stop in named }
             .minWithOrNull(compareBy({ haversineMeters(place.lat, place.lon, stops[it.stop].lat, stops[it.stop].lon) }, { it.stop }))
         fun stopEnd(stop: Int) = stops[stop].let { WalkEnd(it.name, it.platform, it.gps) }
-        fun placeEnd(place: Place) = WalkEnd(place.name, null, place.gps)
+        fun placeEnd(place: Place) = WalkEnd(place.name, null, place.gps, isPlace = true)
         val walk = when {
             origin.place != null && destination.place != null -> WholeWalk(
                 placeEnd(origin.place),
@@ -515,14 +515,29 @@ internal class OfflinePlanner(
             endStopGps = walk.end.gps,
         )
         val departure = (leaves.epochSecond - dayStart.epochSecond).toInt()
-        return OfflineCandidate(listOf(part), emptyList(), emptyList(), emptySet(), departure, departure + seconds, seconds)
+        return OfflineCandidate(
+            listOf(part), emptyList(), emptyList(), emptySet(), departure, departure + seconds, seconds,
+            startsAtPoint = walk.start.isPlace, endsAtPoint = walk.end.isPlace,
+        )
     }
 
-    /** The candidate's parts, each ride's with its stops from boarding to alighting and its low-floor flag. */
+    /**
+     * The candidate's parts, each ride's with its stops from boarding to alighting and its low-floor flag; a walk's ends
+     * at stops with their station, so only a place or the rider's position counts as a point (see journeyEndPlace).
+     */
     private fun withStops(candidate: OfflineCandidate, stopIds: ImhdStopIds): List<Part> {
         val rides = candidate.dayRides.iterator()
-        return candidate.parts.map { part ->
-            if (part.isWalk || !rides.hasNext()) return@map part
+        val lastIndex = candidate.parts.lastIndex
+        return candidate.parts.mapIndexed { index, part ->
+            if (part.isWalk) {
+                val startsAtPoint = index == 0 && candidate.startsAtPoint
+                val endsAtPoint = index == lastIndex && candidate.endsAtPoint
+                return@mapIndexed part.copy(
+                    startStationId = if (startsAtPoint) null else part.startStopName?.let { stopIds.station(it, part.startStopCode) },
+                    endStationId = if (endsAtPoint) null else part.endStopName?.let { stopIds.station(it, part.endStopCode) },
+                )
+            }
+            if (!rides.hasNext()) return@mapIndexed part
             val dayRide = rides.next()
             val ride = dayRide.ride
             val route = dayRide.day.routes[ride.route]
@@ -553,8 +568,13 @@ private class ImhdStopIds(stops: List<Stop>) {
     private val byName = stops.filter { it.id > 0 }.groupBy { it.name }
 
     /** The stop with that name, preferring one with the platform; regional names carry a "Bratislava, " the list's lack. */
-    fun of(name: String, platform: String?): Int? {
+    fun of(name: String, platform: String?): Int? = stop(name, platform)?.id
+
+    /** That stop's IDS BK station; null without one. */
+    fun station(name: String, platform: String?): Int? = stop(name, platform)?.station_id?.takeIf { it > 0 }
+
+    private fun stop(name: String, platform: String?): Stop? {
         val named = byName[name] ?: byName[name.replace("Bratislava, ", "")] ?: return null
-        return (named.firstOrNull { stop -> stop.platform_labels?.any { it.label == platform } == true } ?: named.first()).id
+        return named.firstOrNull { stop -> stop.platform_labels?.any { it.label == platform } == true } ?: named.first()
     }
 }
