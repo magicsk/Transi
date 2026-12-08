@@ -8,6 +8,7 @@ import eu.magicsk.transi.data.models.RecentTripSearch
 import eu.magicsk.transi.data.models.ServerTripAnswer
 import eu.magicsk.transi.data.models.decodeServerTrip
 import eu.magicsk.transi.data.models.hasTripExpired
+import eu.magicsk.transi.data.models.restoredSearch
 import eu.magicsk.transi.data.models.withPlaces
 import eu.magicsk.transi.data.models.TripAlternativeSearch
 import eu.magicsk.transi.data.models.TripMissed
@@ -425,5 +426,17 @@ class TripPlannerSourcesTest {
             "to":{"id":2,"station_id":1002,"name":"Stop 2","city":"","type":"bus","trips_count":0,"lat":48.1,"lng":17.1},
             "arrivalDeparture":"departure","arrivalDepartureDate":"2026-12-06T17:00:00Z","arrivalDepartureCustomDate":false}]"""
         assertNull("Saved before points were kept", decodeRecentSearches(older).single().fromPoint)
+    }
+
+    @Test
+    fun aSearchRestoredAfterTheProcessDiedPagesOnFromWhereItWasSearched() {
+        val searched = Instant.parse("2026-12-07T17:00:00Z")
+        val here = StopGps(lon = 17.1077, lat = 48.1486)
+        val killed = RecentTripSearch(currentLocation, stop(2), ArrivalDeparture.DEPARTURE, searched, false)
+        val stored = listOf(killed.withJourneys(listOf(server), searched, searched, here, null))
+        val restored = restoredSearch(killed, stored)
+        assertEquals(here, restored.fromPoint)
+        assertEquals(listOf(server), restored.trip)
+        assertEquals("Not stored: as saved", killed, restoredSearch(killed, emptyList()))
     }
 }
