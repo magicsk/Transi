@@ -81,12 +81,15 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
     /** The journey followed in the live notification, which the "Current trip" card opens. */
     private var currentTrip: Journey? = null
     private var backStackListener: FragmentManager.OnBackStackChangedListener? = null
+    /** From a drag until its swipe settled: the pager stays where the finger put it, whatever the state says meanwhile. */
+    private var userSwiping = false
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         val binding = FragmentTripPlannerBinding.bind(view)
         // Both callbacks come during a layout or scroll, when the pages must not change yet.
         val pager = binding.TripPlannerPager
+        userSwiping = false
         val pagerAdapter = TripPlannerPagerAdapter(
             onJourneyBound = { journey -> pager.post { viewModel.loadMoreIfNeeded(journey) } },
             onSearch = viewModel::searchAgain,
@@ -104,13 +107,20 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
             // Once a swipe has settled: switching the search while the page still moved redrew the pages mid-animation,
             // and a fling past several pages switched at every one of them.
             override fun onPageScrollStateChanged(scrollState: Int) {
+                if (scrollState == ViewPager2.SCROLL_STATE_DRAGGING) userSwiping = true
                 if (scrollState != ViewPager2.SCROLL_STATE_IDLE) return
                 pager.post {
+                    // Another drag began meanwhile; its own end decides.
+                    if (pager.scrollState != ViewPager2.SCROLL_STATE_IDLE) return@post
+                    val swiped = userSwiping
+                    userSwiping = false
                     val page = pagerAdapter.pages.getOrNull(pager.currentItem) ?: return@post
                     val state = viewModel.state.value ?: return@post
                     when {
-                        page.isNewTrip -> if (state.criteria != null) viewModel.startNewTrip()
-                        page.searchId != state.searchId -> viewModel.showRecentSearch(page.searchId)
+                        page.isNewTrip && state.criteria != null -> viewModel.startNewTrip()
+                        !page.isNewTrip && page.searchId != state.searchId -> viewModel.showRecentSearch(page.searchId)
+                        // Results that came during the swipe may have moved the pages; the pager follows them now.
+                        swiped -> render(binding, pagerAdapter, state)
                     }
                 }
             }
@@ -242,7 +252,8 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         pagerAdapter.submit(pages)
         val currentIndex = pages.indexOfFirst { it.isCurrent }
         when {
-            currentIndex < 0 -> Unit
+            // Moving the pager now would pull it back from the page being swiped to; it follows once the swipe settled.
+            currentIndex < 0 || userSwiping -> Unit
             // A search from the New trip page takes its place, which moves on: show the search, not the page under it.
             currentIndex == pager.currentItem -> if (pages[currentIndex].searchId != shown) (pager[0] as RecyclerView).scrollToPosition(currentIndex)
             // The page on screen moved with the pages around it: only the position follows.
