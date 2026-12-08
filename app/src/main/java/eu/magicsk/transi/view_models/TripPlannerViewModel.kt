@@ -19,6 +19,7 @@ import eu.magicsk.transi.data.models.encodeRecentSearches
 import eu.magicsk.transi.data.models.remember
 import eu.magicsk.transi.data.models.hasTripExpired
 import eu.magicsk.transi.data.models.reopenedTime
+import eu.magicsk.transi.data.models.restoredSearch
 import eu.magicsk.transi.data.models.withJourneys
 import eu.magicsk.transi.data.models.withPlaces
 import eu.magicsk.transi.data.models.restorable
@@ -491,7 +492,8 @@ class TripPlannerViewModel @Inject constructor(
         // A fresh start opens a new trip, the recents one swipe away. Back after the process was killed: the search that
         // was on screen at its time, with its journeys whatever the save duration.
         if (generation != 0 || current.to != null || killedSearch == null) return
-        open(killedSearch, stored.firstOrNull { it.cacheID == killedSearch.cacheID }?.trip)
+        val restored = restoredSearch(killedSearch, stored)
+        open(restored, restored.trip)
     }
 
     /** Writes the recents in order, off the main thread, once the stored ones are read. */

@@ -51,6 +51,13 @@ fun RecentTripSearch.withJourneys(trip: List<Journey>, date: Instant, savedAt: I
         fromPoint = fromPoint, toPoint = toPoint,
     )
 
+/**
+ * The search on screen when the process was killed, as its stored recent: with its journeys (whatever the save
+ * duration) and the points they were planned from, which the saved criteria lack. Just [killed] when not stored.
+ */
+fun restoredSearch(killed: RecentTripSearch, stored: List<RecentTripSearch>): RecentTripSearch =
+    stored.firstOrNull { it.cacheID == killed.cacheID } ?: killed
+
 /** A reopened search's time: [date], whether it is [customDate], and [restoredNow] for a "Now" search shown at its old time. */
 data class ReopenedTime(val date: Instant, val customDate: Boolean, val restoredNow: Boolean)
 
