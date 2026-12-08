@@ -973,12 +973,14 @@ val Journey.wholeWalk: Part? get() = parts.singleOrNull()?.takeIf { it.isWalk }
 val Part.shownMinutes get() = maxOf(1, minutesBetween(startDeparture, endArrival))
 
 /**
- * Walking the whole way, leaving at the start of [now]'s minute (it never leaves without the traveler); whole minutes
- * keep its length and arrival steady from one refresh to the next. Null for any other journey.
+ * Walking the whole way, leaving at the next whole minute from [now], or at [now] when it is one (it never leaves without
+ * the traveler): steady within a minute, and never arriving sooner than it can, so it can't rank above a bus that gets
+ * there first. Null for any other journey.
  */
 fun Journey.walkingFrom(now: Instant): Journey? {
     val walk = wholeWalk ?: return null
-    val minute = Instant.ofEpochSecond(Math.floorDiv(now.epochSecond, 60L) * 60)
+    val seconds = now.epochSecond + if (now.nano > 0) 1 else 0
+    val minute = Instant.ofEpochSecond(Math.floorDiv(seconds + 59, 60L) * 60)
     return copy(parts = listOf(walk.copy(startDeparture = minute, endArrival = minute.plus(Duration.between(walk.startDeparture, walk.endArrival)))))
 }
 
