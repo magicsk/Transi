@@ -335,8 +335,11 @@ class TripPlannerViewModel @Inject constructor(
         fetch(FetchSource.INITIAL)
     }
 
-    /** A search with its searched time, also one that ran "now" while it has its journeys. */
-    private fun open(search: RecentTripSearch, trip: List<Journey>?) {
+    /**
+     * A search with its searched time, also one that ran "now" while it has its journeys. Without journeys it searches
+     * again, as a new search to [record] when it isn't a recent.
+     */
+    private fun open(search: RecentTripSearch, trip: List<Journey>?, record: Boolean = false) {
         // Its journeys page on from where they were searched.
         searchPlan = null
         reopened = search.fromPoint to search.toPoint
@@ -359,7 +362,7 @@ class TripPlannerViewModel @Inject constructor(
                 generation = generation,
             )
         }
-        if (trip == null) requestSearch(record = false)
+        if (trip == null) requestSearch(record = record)
     }
 
     /**
@@ -525,7 +528,8 @@ class TripPlannerViewModel @Inject constructor(
         // was on screen at its time, with its journeys whatever the save duration.
         if (generation != 0 || current.to != null || killedSearch == null) return
         val restored = restoredSearch(killedSearch, stored)
-        open(restored, restored.trip)
+        // One that was still searching, or found nothing, isn't a recent: it is saved once it finds journeys.
+        open(restored, restored.trip, record = current.recents.none { it.cacheID == restored.cacheID })
     }
 
     /** Writes the recents in order, off the main thread, once the stored ones are read. */
