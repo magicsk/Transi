@@ -5,7 +5,6 @@
     protected *;
 }
 -keep class eu.magicsk.transi.data.** {*; }
--keep class com.google.android.gms.** { *; }
 -keepnames @dagger.hilt.android.lifecycle.HiltViewModel class * extends androidx.lifecycle.ViewModel
 
 # Enable Optimization. # Optimization is turned off by default.
@@ -110,9 +109,6 @@
 -keep class * {
     public private *;
 }
-
--keep class com.google.android.gms.** { *; }
--dontwarn com.google.android.gms.**
 
 -dontwarn org.xmlpull.v1.**
 -dontnote org.xmlpull.v1.**
