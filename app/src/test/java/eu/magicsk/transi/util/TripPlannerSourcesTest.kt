@@ -8,6 +8,7 @@ import eu.magicsk.transi.data.models.RecentTripSearch
 import eu.magicsk.transi.data.models.ServerTripAnswer
 import eu.magicsk.transi.data.models.decodeServerTrip
 import eu.magicsk.transi.data.models.hasTripExpired
+import eu.magicsk.transi.data.models.withPlaces
 import eu.magicsk.transi.data.models.TripAlternativeSearch
 import eu.magicsk.transi.data.models.TripMissed
 import eu.magicsk.transi.data.models.TripText
@@ -348,14 +349,24 @@ class TripPlannerSourcesTest {
     @Test
     fun tripsToDifferentAddressesOnTheSameBusAreDifferentTrips() {
         val ride = part("2026-12-07T17:00:00Z", "2026-12-07T17:20:00Z", "72", "A", "B")
-        fun to(name: String, lat: Double) = journey(
-            "s-$name", ride,
-            part("2026-12-07T17:20:00Z", "2026-12-07T17:25:00Z", null, "B", name, type = 64).copy(endStopGps = StopGps(lon = 17.12, lat = lat)),
-        )
-        assertEquals("The same rides", to("Home", 48.14).sameRidesKey, to("Work", 48.15).sameRidesKey)
-        assertFalse(to("Home", 48.14).tripKey == to("Work", 48.15).tripKey)
-        assertEquals("The same place planned again, a meter off", to("Home", 48.14).tripKey, to("Home", 48.14001).tripKey)
-        assertEquals("A trip saved without positions", journey("r-1", ride).tripKey, journey("r-2", ride).tripKey)
+        fun walk(from: String, to: String, gps: StopGps) =
+            part("2026-12-07T17:20:00Z", "2026-12-07T17:25:00Z", null, from, to, type = 64).copy(startStopGps = gps, endStopGps = gps)
+        fun to(place: Stop) = listOf(journey("s-${place.name}", ride, walk("B", place.name, StopGps(lon = place.lng, lat = place.lat))))
+            .withPlaces(stop(1), place).single()
+        val home = placeStop("Home", "", 48.14, 17.12)
+        val work = placeStop("Work", "", 48.15, 17.12)
+        assertEquals("The same rides", to(home).sameRidesKey, to(work).sameRidesKey)
+        assertFalse(to(home).tripKey == to(work).tripKey)
+        assertEquals(to(home).tripKey, to(home).copy(id = "o-again").tripKey)
+
+        // From where the rider stood: a few meters further the next time, still the same trip.
+        fun fromHere(lat: Double) = listOf(journey("s-here", walk("Current location", "A", StopGps(lon = 17.1, lat = lat)), ride))
+            .withPlaces(currentLocation, stop(2)).single()
+        assertEquals(fromHere(48.1486).tripKey, fromHere(48.1491).tripKey)
+        // A stop's position filled in later, and a trip saved before places were kept.
+        val saved = journey("r-1", ride, walk("B", "Stop 2", StopGps(lon = 0.0, lat = 0.0)).copy(endStopGps = null))
+        assertEquals(saved.tripKey, saved.copy(parts = saved.parts.map { it.copy(endStopGps = StopGps(lon = 17.2, lat = 48.13)) }).tripKey)
+        assertEquals(journey("r-2", ride).tripKey, journey("r-3", ride).tripKey)
     }
 
     @Test
