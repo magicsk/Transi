@@ -27,6 +27,7 @@
     <string name="trip_planner_unknown_platform">X</string>
     <string name="trip_planner_recent_page">Recent search %1$d of %2$d</string>
     <string name="trip_planner_new_trip_page">New trip, page %1$d of %2$d</string>
+    <string name="trip_planner_remove_search">Remove this search</string>
     <string name="trip_planner_new_trip">Where to?</string>
     <string name="trip_planner_new_trip_message">Pick a destination to see your connections.</string>
     <string name="trip_planner_notify">Show in a notification</string>

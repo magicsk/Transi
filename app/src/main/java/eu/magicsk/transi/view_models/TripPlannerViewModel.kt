@@ -241,6 +241,21 @@ class TripPlannerViewModel @Inject constructor(
     /** The current search once more, as a new one: a "Now" search from now. */
     fun searchAgain() = requestSearch()
 
+    /**
+     * Drops the recent search [id]. Shown, it makes way for the page after it first: the next newer search, or the New
+     * trip page.
+     */
+    fun removeRecent(id: String) {
+        val index = current.recents.indexOfFirst { it.id == id }
+        if (index < 0) return
+        if (current.criteria != null && current.searchId == id) {
+            val newer = current.recents.getOrNull(index - 1)
+            if (newer != null) showRecentSearch(newer.id) else startNewTrip()
+        }
+        setState { copy(recents = recents.filterNot { it.id == id }) }
+        persistRecents()
+    }
+
     /** A recent search with its cached journeys, or searched again. */
     fun showRecentSearch(id: String) {
         val search = current.recents.firstOrNull { it.id == id } ?: return

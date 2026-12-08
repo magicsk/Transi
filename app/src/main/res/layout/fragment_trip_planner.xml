@@ -36,6 +36,18 @@
             android:textSize="26sp"
             tools:targetApi="p" />
 
+        <!-- While a saved search's page is shown: drops it from the recent searches. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/TripPlannerRemoveBtn"
+            style="@style/Widget.Material3.Button.IconButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/trip_planner_remove_search"
+            android:tooltipText="@string/trip_planner_remove_search"
+            android:visibility="gone"
+            app:icon="@drawable/ic_delete"
+            app:iconGravity="textStart" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/TripPlannerSettingsBtn"
             style="@style/Widget.Material3.Button.IconButton"
