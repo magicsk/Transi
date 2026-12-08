@@ -73,8 +73,15 @@ class MainActivity : AppCompatActivity() {
             mainViewModel.setActualLocation(location)
         }
 
-        override fun onProviderDisabled(provider: String) = updateLocation()
-        override fun onProviderEnabled(provider: String) = updateLocation()
+        // Only whether there is a location: the requests stay registered and resume by themselves. Requesting again here
+        // looped, as a request to a disabled provider is answered with this callback at once.
+        override fun onProviderDisabled(provider: String) = publishLocationAvailable()
+        override fun onProviderEnabled(provider: String) = publishLocationAvailable()
+    }
+
+    private fun publishLocationAvailable() {
+        if (locationPermissionPending) return
+        mainViewModel.setLocationAvailable(hasLocationPermission() && LocationManagerCompat.isLocationEnabled(locationManager))
     }
 
     private val locationListener = Listener()
@@ -87,9 +94,8 @@ class MainActivity : AppCompatActivity() {
     // iOS locationManagerDidChangeAuthorization: follow the location when allowed, otherwise show the default stop.
     private fun updateLocation() {
         if (locationPermissionPending) return
-        val granted = hasLocationPermission()
-        mainViewModel.setLocationAvailable(granted && LocationManagerCompat.isLocationEnabled(locationManager))
-        if (!granted || locationProvider !in locationManager.allProviders) return
+        publishLocationAvailable()
+        if (!hasLocationPermission() || locationProvider !in locationManager.allProviders) return
         // The freshest fix any provider still has, so the nearest stop shows before the first update.
         locationManager.getProviders(true).mapNotNull { locationManager.getLastKnownLocation(it) }.maxByOrNull { it.elapsedRealtimeNanos }
             ?.let { mainViewModel.setActualLocation(it) }
