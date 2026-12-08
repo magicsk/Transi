@@ -416,8 +416,8 @@ class TripPlannerViewModel @Inject constructor(
                 )
                 FetchSource.MORE_RAPTOR -> online(withRaptor = true, withImhd = false)
                 FetchSource.MORE_IMHD -> online(withRaptor = false, withImhd = true)
-                // A page of our server's or the offline journeys asks the source the last one came from; a failed one
-                // ends the paging.
+                // A page of our server's or the offline journeys asks the source the last one came from; after a failed
+                // one, the same page is asked again when its last journey shows again.
                 FetchSource.MORE_PLANNED -> if (search.journeys?.lastOrNull { it.isServer || it.isOffline }?.isServer == true) {
                     (server(requireNotNull(plannedDate), continuing = true) as? ServerTripAnswer.Journeys)
                         ?.let { PlannerAnswer.Planned(it.journeys) }
@@ -460,9 +460,10 @@ class TripPlannerViewModel @Inject constructor(
             return
         }
         val shown = if (initial) emptyList() else current.journeys.orEmpty()
-        // Arrive-by pages of our server and the offline timetables follow arrival order, so a later page lists below.
-        val journeys = if (answer is PlannerAnswer.Planned) mergePlannedJourneys(shown, found, current.arrivalDeparture)
-        else mergeJourneys(shown, found)
+        // Arrive-by pages of our server and the offline timetables follow arrival order, so a later page lists below;
+        // also when the next one failed.
+        val planned = answer is PlannerAnswer.Planned || source == FetchSource.MORE_PLANNED
+        val journeys = if (planned) mergePlannedJourneys(shown, found, current.arrivalDeparture) else mergeJourneys(shown, found)
         setState { copy(journeys = journeys, loading = false, loadingMore = pagingSources.isNotEmpty(), error = null) }
         cacheJourneys(journeys)
     }
