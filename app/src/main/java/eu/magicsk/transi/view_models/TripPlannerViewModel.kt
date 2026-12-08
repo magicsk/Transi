@@ -119,6 +119,9 @@ class TripPlannerViewModel @Inject constructor(
     /** A reopened "Now" search shown at its old time: its next search runs from now. */
     private var restoredNowSearch = false
 
+    /** A time (a date, or Now) was picked since the shown search was opened or saved, so its recent is out of date. */
+    private var timePicked = false
+
     /** A search waiting for the stops list, the location or a stop; true when it goes into the recents. */
     private var pendingSearch: Boolean? = null
     /** Bumped by every change of criteria and every search; answers to an older one are dropped. */
@@ -153,6 +156,7 @@ class TripPlannerViewModel @Inject constructor(
     /** The New trip page: from where new trips start, to nowhere yet, leaving now. */
     fun startNewTrip() {
         restoredNowSearch = false
+        timePicked = false
         filledOrigin = newTripOrigin()
         generation++
         pagingSources.clear()
@@ -230,12 +234,14 @@ class TripPlannerViewModel @Inject constructor(
 
     fun setDate(value: Instant) {
         restoredNowSearch = false
+        timePicked = true
         setState { copy(date = value, customDate = true) }
         requestSearch()
     }
 
     fun resetDateToNow() {
         restoredNowSearch = false
+        timePicked = true
         setState { copy(date = Instant.now(), customDate = false) }
         requestSearch()
     }
@@ -286,9 +292,10 @@ class TripPlannerViewModel @Inject constructor(
 
     /**
      * The shown search's recent has its mode and time: its own date, or for a "Now" one, now or its old time as reopened.
-     * A "Now" picked for a search saved at a date doesn't match.
+     * Once a time was picked (also Now) it is out of date until the search is saved again.
      */
     private fun currentSearchMatchesCriteria(): Boolean {
+        if (timePicked) return false
         val search = current.recents.firstOrNull { it.id == current.searchId } ?: return false
         val sameTime = if (search.arrivalDepartureCustomDate) current.customDate && search.arrivalDepartureDate == current.date
         else !current.customDate || restoredNowSearch
@@ -352,6 +359,7 @@ class TripPlannerViewModel @Inject constructor(
         reopened = search.fromPoint to search.toPoint
         val time = search.reopenedTime(trip != null, Instant.now())
         restoredNowSearch = time.restoredNow
+        timePicked = false
         generation++
         pagingSources.clear()
         // A search still waiting for a fix or the stops is for criteria no longer shown.
@@ -519,6 +527,8 @@ class TripPlannerViewModel @Inject constructor(
             else -> return
         }
         recordGeneration = -1
+        // The saved search now has the time on screen.
+        timePicked = false
         setState { copy(recents = recents) }
         persistRecents()
     }
