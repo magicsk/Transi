@@ -63,7 +63,7 @@ sealed interface OfflineTripEnd {
      */
     data class Named(val stop: Stop) : OfflineTripEnd
 
-    /** A place, like the rider's location: the trip walks from or to the stops within the walk limit, labelled [name]. */
+    /** A place, like the rider's location: the trip walks from or to the stops within the walk limit, labeled [name]. */
     data class Point(val lat: Double, val lon: Double, val name: String) : OfflineTripEnd
 }
 

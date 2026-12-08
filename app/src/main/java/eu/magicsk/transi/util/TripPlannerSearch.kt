@@ -188,7 +188,7 @@ fun List<Stop>.nearestTo(point: StopGps): Stop? {
 
 /**
  * [end] for the planners: a stop by its name; the current location ([location], null without a fix) or a place by its
- * [point][PlannerEnd.point], labelled [currentLocation] or with the place's name, and the stop nearest it for the
+ * [point][PlannerEnd.point], labeled [currentLocation] or with the place's name, and the stop nearest it for the
  * planners that only take stops. Null without a position or a stop near it.
  */
 fun plannerEnd(end: Stop, location: StopGps?, stops: List<Stop>, currentLocation: String): PlannerEnd? {
@@ -307,7 +307,7 @@ fun mergePlannedJourneys(current: List<Journey>, new: List<Journey>, arrivalDepa
     sortedOfflineJourneys((current + new).distinctBy { it.sameRidesKey }, arrivalDeparture)
 
 /**
- * Where a journey that ends with a walk to a place, or to where the rider was, ends: that point as a place, labelled as
+ * Where a journey that ends with a walk to a place, or to where the rider was, ends: that point as a place, labeled as
  * the walk's end, also when a stop has that name. Null when [last] is not such a walk: a ride, or a walk to a stop, which
  * has its platform or station.
  */

@@ -421,7 +421,7 @@ class TripDetailActivity : AppCompatActivity() {
         dots.clear()
         highlighted = null
         callout?.hide()
-        val grey = getColor(R.color.table_grey)
+        val gray = getColor(R.color.table_grey)
         val white = getColor(R.color.white)
         val dark = isDarkTheme(resources)
         val parts = journey.parts
@@ -431,12 +431,12 @@ class TripDetailActivity : AppCompatActivity() {
                 val start = part.startStopGps
                 if (index == 0 && start != null) {
                     val name = part.startStopName.orEmpty()
-                    addPin(style, start, name, null, R.drawable.ic_directions_walk, grey, white, getString(R.string.trip_detail_pin_start, name))
+                    addPin(style, start, name, null, R.drawable.ic_directions_walk, gray, white, getString(R.string.trip_detail_pin_start, name))
                 }
                 val end = part.endStopGps
                 if (index == parts.lastIndex && end != null) {
                     val name = part.endStopName.orEmpty()
-                    addPin(style, end, name, null, R.drawable.ic_flag, grey, white, getString(R.string.trip_detail_pin_destination, name))
+                    addPin(style, end, name, null, R.drawable.ic_flag, gray, white, getString(R.string.trip_detail_pin_destination, name))
                 }
                 return@forEachIndexed
             }
