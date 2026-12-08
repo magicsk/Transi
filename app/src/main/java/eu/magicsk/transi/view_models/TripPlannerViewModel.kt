@@ -284,10 +284,15 @@ class TripPlannerViewModel @Inject constructor(
         if (journey.id == journeys.lastOrNull { it.isServer || it.isOffline }?.id) fetch(FetchSource.MORE_PLANNED)
     }
 
+    /**
+     * The shown search's recent has its mode and time: its own date, or for a "Now" one, now or its old time as reopened.
+     * A "Now" picked for a search saved at a date doesn't match.
+     */
     private fun currentSearchMatchesCriteria(): Boolean {
         val search = current.recents.firstOrNull { it.id == current.searchId } ?: return false
-        return search.arrivalDeparture == current.arrivalDeparture &&
-            (!current.customDate || search.arrivalDepartureDate == current.date)
+        val sameTime = if (search.arrivalDepartureCustomDate) current.customDate && search.arrivalDepartureDate == current.date
+        else !current.customDate || restoredNowSearch
+        return search.arrivalDeparture == current.arrivalDeparture && sameTime
     }
 
     /** The criteria changed: answers still on their way are for the old ones. */
