@@ -8,6 +8,11 @@ import eu.magicsk.transi.data.models.RecentTripSearch
 import eu.magicsk.transi.data.models.ServerTripAnswer
 import eu.magicsk.transi.data.models.decodeServerTrip
 import eu.magicsk.transi.data.models.hasTripExpired
+import eu.magicsk.transi.data.models.TripText
+import eu.magicsk.transi.data.models.offer
+import eu.magicsk.transi.data.models.alternatives
+import eu.magicsk.transi.data.models.withJourneys
+import eu.magicsk.transi.data.models.decodeRecentSearches
 import eu.magicsk.transi.data.models.reopenedTime
 import eu.magicsk.transi.data.models.searchRunsAt
 import eu.magicsk.transi.data.remote.responses.Stop
@@ -336,5 +341,57 @@ class TripPlannerSourcesTest {
         assertTrue(hasTripExpired(saved, 24, saved.plusSeconds(24 * 3600)))
         assertFalse("Forever", hasTripExpired(saved, -1, saved.plusSeconds(1000 * 3600)))
         assertFalse("Until the app restarts", hasTripExpired(saved, 0, saved.plusSeconds(1000 * 3600)))
+    }
+
+    @Test
+    fun tripsToDifferentAddressesOnTheSameBusAreDifferentTrips() {
+        val ride = part("2026-12-07T17:00:00Z", "2026-12-07T17:20:00Z", "72", "A", "B")
+        fun to(name: String, lat: Double) = journey(
+            "s-$name", ride,
+            part("2026-12-07T17:20:00Z", "2026-12-07T17:25:00Z", null, "B", name, type = 64).copy(endStopGps = StopGps(lon = 17.12, lat = lat)),
+        )
+        assertEquals("The same rides", to("Home", 48.14).sameRidesKey, to("Work", 48.15).sameRidesKey)
+        assertFalse(to("Home", 48.14).tripKey == to("Work", 48.15).tripKey)
+        assertEquals("The same place planned again, a meter off", to("Home", 48.14).tripKey, to("Home", 48.14001).tripKey)
+        assertEquals("A trip saved without positions", journey("r-1", ride).tripKey, journey("r-2", ride).tripKey)
+    }
+
+    @Test
+    fun aWalkToAStopIsNotAPlaceButAPlaceNamedLikeAStopIs() {
+        val toStop = part("2026-12-07T17:20:00Z", "2026-12-07T17:25:00Z", null, "B", "Hronská", type = 64)
+            .copy(endStopGps = StopGps(lon = 17.2, lat = 48.13))
+        assertNull("Its platform", journeyEndPlace(toStop.copy(endStopCode = "A")))
+        assertNull("Its station", journeyEndPlace(toStop.copy(endStationId = 1386)))
+        assertEquals("A place named like the stop", "Hronská", journeyEndPlace(toStop)?.takeIf { it.isPlace }?.name)
+    }
+
+    @Test
+    fun walkingTheWholeWayIsAnotherConnection() {
+        val missedFrom = journey(
+            "s-trip", part("2026-12-07T17:00:00Z", "2026-12-07T17:20:00Z", "72", "A", "B"),
+        )
+        val walk = journey("s-walk", part("2026-12-07T17:05:00Z", "2026-12-07T17:30:00Z", null, "A", "Pribinova 8", type = 64))
+        val alternatives = missedFrom.alternatives(listOf(walk, raptor), 0, Instant.parse("2026-12-07T17:04:00Z"))
+        assertEquals(listOf("s-walk"), alternatives.others.map { it.id })
+        assertEquals(listOf("r-1"), alternatives.sameRoute.map { it.id })
+        val offer = walk.offer(asking = false) as TripText.Res
+        assertEquals(listOf<Any>(25, "Pribinova 8"), offer.args)
+    }
+
+    @Test
+    fun aRefreshedRecentKeepsTheTimeAndPlaceItRanAt() {
+        val yesterday = Instant.parse("2026-12-06T17:00:00Z")
+        val now = Instant.parse("2026-12-07T17:00:00Z")
+        val here = StopGps(lon = 17.1077, lat = 48.1486)
+        val recent = RecentTripSearch(currentLocation, stop(2), ArrivalDeparture.DEPARTURE, yesterday, false)
+            .withJourneys(listOf(server), now, now, here, null)
+        assertEquals(now, recent.arrivalDepartureDate)
+        assertEquals(here, recent.fromPoint)
+        assertEquals("Its next pages plan from there", PlannerEnd("Current location", stop(3, 48.15, 17.11), here),
+            plannerEnd(currentLocation, recent.fromPoint, listOf(stop(3, 48.15, 17.11)), "Current location"))
+        val older = """[{"from":{"id":1,"station_id":1001,"name":"Stop 1","city":"","type":"bus","trips_count":0,"lat":48.1,"lng":17.1},
+            "to":{"id":2,"station_id":1002,"name":"Stop 2","city":"","type":"bus","trips_count":0,"lat":48.1,"lng":17.1},
+            "arrivalDeparture":"departure","arrivalDepartureDate":"2026-12-06T17:00:00Z","arrivalDepartureCustomDate":false}]"""
+        assertNull("Saved before points were kept", decodeRecentSearches(older).single().fromPoint)
     }
 }
