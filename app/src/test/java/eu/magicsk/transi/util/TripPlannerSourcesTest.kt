@@ -457,4 +457,24 @@ class TripPlannerSourcesTest {
         assertEquals(listOf(server), restored.trip)
         assertEquals("Not stored: as saved", killed, restoredSearch(killed, emptyList()))
     }
+
+    @Test
+    fun aTripToAnAddressReplansToThatAddressAfterAStopOnlyFallback() {
+        val place = placeStop("Pribinova 8", "Bratislava", 48.1405, 17.1245)
+        val dunajska = Stop(7, 1407, "Dunajská", "", "bus", 0, 48.1430, 17.1200, null)
+        // The server was down: the R-API ended the trip at the stop nearest the address.
+        val fallback = listOf(journey("r-1", part("2026-12-07T17:00:00Z", "2026-12-07T17:15:00Z", "61", "A", "Dunajská")))
+            .withPlaces(stop(1), place).single()
+        val destination = journeyDestination(fallback, listOf(dunajska))!!
+        assertTrue(destination.isPlace)
+        assertEquals(listOf("Pribinova 8", "48.1405", "17.1245"), listOf(destination.name, destination.lat.toString(), destination.lng.toString()))
+
+        // The other connections found to it are the same trips as the planner's to that address.
+        val ride = part("2026-12-07T17:20:00Z", "2026-12-07T17:30:00Z", "61", "A", "Dunajská")
+        val walk = part("2026-12-07T17:30:00Z", "2026-12-07T17:36:00Z", null, "Dunajská", "Pribinova 8", type = 64)
+        val found = listOf(journey("s-alt", ride, walk)).withPlaces(stop(1), destination).single()
+        val planned = listOf(journey("s-plan", ride, walk)).withPlaces(stop(1), place).single()
+        assertEquals(planned.tripKey, found.tripKey)
+        assertEquals(dunajska, journeyDestination(journey("r-2", ride), listOf(dunajska)))
+    }
 }
