@@ -71,6 +71,7 @@
     <string name="trip_missed">Missed %s</string>
     <string name="trip_off_route">Off the route</string>
     <string name="trip_take">Take %1$s at %2$s from %3$s</string>
+    <string name="trip_walk_instead">Walk %1$d min to %2$s</string>
     <string name="trip_finding_connections">Finding other connections…</string>
     <string name="trip_no_connections">No other connections found</string>
     <string name="trip_missed_compact">Missed</string>
@@ -80,6 +81,7 @@
     <string name="trip_did_you_catch">Did you catch %s?</string>
     <string name="trip_the_line">the %s</string>
     <string name="trip_or_take">Or take %1$s at %2$s from %3$s</string>
+    <string name="trip_or_walk_instead">Or walk %1$d min to %2$s</string>
     <string name="trip_question_compact">On it?</string>
     <string name="trip_question_on_it">I\'m on it</string>
     <string name="trip_question_other_connections">Other connections</string>
@@ -115,6 +117,9 @@
     <string name="trip_keep_following_action">Go on with this trip\'s steps</string>
     <string name="trip_alternative_lines_separator">, then line </string>
     <string name="trip_alternative_spoken">Line %1$s, from %2$s%3$s, %4$s to %5$s</string>
+    <!-- Another connection that walks the whole way: "Walk 12 min". -->
+    <string name="trip_alternative_walk">Walk %d min</string>
+    <string name="trip_alternative_walk_spoken">Walk %1$d min, %2$s to %3$s</string>
     <string name="trip_alternative_action">Follow this connection instead</string>
 
     <!-- Trip planner -->

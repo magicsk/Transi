@@ -20,6 +20,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.ColorInt
@@ -524,8 +525,8 @@ class TripDetailAdapter(
         val inflater = LayoutInflater.from(context)
         journeys.forEach { alternative ->
             val parts = alternative.parts
-            val ride = parts.firstOrNull { !it.isWalk } ?: return@forEach
-            val last = parts.last()
+            val last = parts.lastOrNull() ?: return@forEach
+            val ride = parts.firstOrNull { !it.isWalk } ?: return@forEach list.addView(walkAlternative(inflater, list, alternative, texts))
             val lastDelay = parts.lastOrNull { !it.isWalk }?.delaySeconds
             val lines = alternative.lines().map { it ?: "?" }
             val row = TripDetailAlternativeBinding.inflate(inflater, list, false)
@@ -548,6 +549,32 @@ class TripDetailAdapter(
             )
             list.addView(row.root)
         }
+    }
+
+    /** Another connection on foot the whole way: a walk icon, its times and minutes. */
+    private fun walkAlternative(inflater: LayoutInflater, list: LinearLayout, alternative: Journey, texts: Texts): View {
+        val context = list.context
+        val first = alternative.parts.first()
+        val last = alternative.parts.last()
+        val minutes = minutesBetween(first.startDeparture, last.endArrival)
+        val row = TripDetailAlternativeBinding.inflate(inflater, list, false)
+        val size = (24 * context.resources.displayMetrics.density).roundToInt()
+        row.alternativeLines.addView(ImageView(context).apply {
+            setImageResource(R.drawable.ic_directions_walk)
+            imageTintList = ColorStateList.valueOf(MaterialColors.getColor(list, com.google.android.material.R.attr.colorOnSurfaceVariant))
+        }, FlexboxLayout.LayoutParams(size, size))
+        row.alternativeTimes.text = TextUtils.expandTemplate(
+            context.getText(R.string.trip_detail_route), texts.time(first.startDeparture, null), texts.time(last.endArrival, null),
+        )
+        row.alternativeStop.text = context.getString(R.string.trip_alternative_walk, minutes)
+        row.root.contentDescription = context.getString(
+            R.string.trip_alternative_walk_spoken, minutes, texts.spokenTime(first.startDeparture, null), texts.spokenTime(last.endArrival, null),
+        )
+        row.root.setOnClickListener { onAlternative(alternative) }
+        ViewCompat.replaceAccessibilityAction(
+            row.root, AccessibilityActionCompat.ACTION_CLICK, context.getString(R.string.trip_alternative_action), null,
+        )
+        return row.root
     }
 
     /**

@@ -946,11 +946,21 @@ fun Journey.arrival(index: Int, delays: Map<Int, Int>): Pair<Int, Instant>? {
  * the search's delay included.
  */
 fun Journey.offer(asking: Boolean): TripText? {
-    val ride = firstRide ?: return null
+    val ride = firstRide ?: return walkOffer(asking)
     val stop: Any = ride.startStopName ?: text(R.string.trip_the_stop)
     return text(
         if (asking) R.string.trip_or_take else R.string.trip_take, ride.routeShortName ?: text(R.string.trip_the_next_vehicle_lowercase),
         clock(ride.startDeparture.expected(ride.delaySeconds)), ride.startStopCode?.let { text(R.string.trip_stop_platform, stop, it) } ?: stop,
+    )
+}
+
+/** "Walk 12 min to Pribinova 8": the way on foot, for a journey without a ride; null without parts. */
+private fun Journey.walkOffer(asking: Boolean): TripText? {
+    val first = parts.firstOrNull() ?: return null
+    val last = parts.last()
+    return text(
+        if (asking) R.string.trip_or_walk_instead else R.string.trip_walk_instead,
+        minutesBetween(first.startDeparture, last.endArrival), last.endStopName ?: text(R.string.trip_the_stop),
     )
 }
 
@@ -1013,7 +1023,8 @@ fun Journey.lines(index: Int = 0): List<String?> = parts.drop(index).filter { !i
  */
 fun Journey.alternatives(found: List<Journey>, index: Int, now: Instant): TripAlternatives {
     val upcoming = found.filter { journey ->
-        val ride = journey.parts.firstOrNull { !it.isWalk } ?: return@filter false
+        // Walking the whole way is a way too, which never leaves without the traveller.
+        val ride = journey.parts.firstOrNull { !it.isWalk } ?: return@filter journey.parts.isNotEmpty()
         ride.startDeparture.expected(ride.delaySeconds) >= now
     }
     val lines = lines(index)
