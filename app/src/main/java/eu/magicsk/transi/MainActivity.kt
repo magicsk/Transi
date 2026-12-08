@@ -38,6 +38,7 @@ import eu.magicsk.transi.timetable.TimetableDatabase
 import eu.magicsk.transi.util.Prefs
 import eu.magicsk.transi.util.UpdateAlert
 import eu.magicsk.transi.util.hasLocationPermission
+import eu.magicsk.transi.util.hasPreciseLocationPermission
 import eu.magicsk.transi.util.isNewerVersion
 import eu.magicsk.transi.util.WhatsNewSheet
 import eu.magicsk.transi.view_models.MainViewModel
@@ -67,7 +68,7 @@ class MainActivity : AppCompatActivity() {
     private var locationPermissionPending = false
 
     // LocationListenerCompat gives the callbacks it leaves out the bodies that the framework needs before API 30.
-    private val locationListener = object : LocationListenerCompat {
+    private inner class Listener : LocationListenerCompat {
         override fun onLocationChanged(location: Location) {
             mainViewModel.setActualLocation(location)
         }
@@ -75,6 +76,10 @@ class MainActivity : AppCompatActivity() {
         override fun onProviderDisabled(provider: String) = updateLocation()
         override fun onProviderEnabled(provider: String) = updateLocation()
     }
+
+    private val locationListener = Listener()
+    // Its own listener: requesting again with the same one would replace the fused request instead of adding to it.
+    private val approximateGpsListener = Listener()
 
     private val locationProvider
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) LocationManager.FUSED_PROVIDER else LocationManager.GPS_PROVIDER
@@ -94,7 +99,17 @@ class MainActivity : AppCompatActivity() {
             .setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY)
             .setMinUpdateDistanceMeters(50f)
             .build()
-        LocationManagerCompat.requestLocationUpdates(locationManager, locationProvider, request, ContextCompat.getMainExecutor(this), locationListener)
+        val executor = ContextCompat.getMainExecutor(this)
+        LocationManagerCompat.requestLocationUpdates(locationManager, locationProvider, request, executor, locationListener)
+        // With approximate location only, Android turns a fused request into a low power one every 10 minutes that never
+        // turns on GPS, so phones with Google Location Accuracy off got no fix. GPS updates come coarsened as well.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasPreciseLocationPermission() &&
+            LocationManager.GPS_PROVIDER in locationManager.allProviders
+        ) {
+            LocationManagerCompat.requestLocationUpdates(
+                locationManager, LocationManager.GPS_PROVIDER, request, executor, approximateGpsListener,
+            )
+        }
     }
 
     override fun onStart() {
@@ -109,6 +124,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         LocationManagerCompat.removeUpdates(locationManager, locationListener)
+        LocationManagerCompat.removeUpdates(locationManager, approximateGpsListener)
     }
 
     private fun createChannel(channelId: String, channelName: String, description: String) {
