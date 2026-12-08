@@ -8,6 +8,8 @@ import eu.magicsk.transi.data.models.RecentTripSearch
 import eu.magicsk.transi.data.models.ServerTripAnswer
 import eu.magicsk.transi.data.models.decodeServerTrip
 import eu.magicsk.transi.data.models.hasTripExpired
+import eu.magicsk.transi.data.models.TripAlternativeSearch
+import eu.magicsk.transi.data.models.TripMissed
 import eu.magicsk.transi.data.models.TripText
 import eu.magicsk.transi.data.models.offer
 import eu.magicsk.transi.data.models.alternatives
@@ -366,16 +368,35 @@ class TripPlannerSourcesTest {
     }
 
     @Test
-    fun walkingTheWholeWayIsAnotherConnection() {
-        val missedFrom = journey(
-            "s-trip", part("2026-12-07T17:00:00Z", "2026-12-07T17:20:00Z", "72", "A", "B"),
-        )
-        val walk = journey("s-walk", part("2026-12-07T17:05:00Z", "2026-12-07T17:30:00Z", null, "A", "Pribinova 8", type = 64))
-        val alternatives = missedFrom.alternatives(listOf(walk, raptor), 0, Instant.parse("2026-12-07T17:04:00Z"))
-        assertEquals(listOf("s-walk"), alternatives.others.map { it.id })
-        assertEquals(listOf("r-1"), alternatives.sameRoute.map { it.id })
-        val offer = walk.offer(asking = false) as TripText.Res
-        assertEquals(listOf<Any>(25, "Pribinova 8"), offer.args)
+    fun walkingTheWholeWayIsAnotherConnectionLeavingThisMinute() {
+        val missedFrom = journey("s-trip", part("2026-12-07T17:00:00Z", "2026-12-07T17:20:00Z", "72", "A", "B"))
+        // 390 s on foot, found a while ago.
+        val walk = journey("s-walk", part("2026-12-07T16:50:00Z", "2026-12-07T16:56:30Z", null, "A", "Pribinova 8", type = 64))
+        fun walkAt(now: String) = missedFrom.alternatives(listOf(walk, raptor), 0, Instant.parse(now)).others.single().parts.single()
+        val atMinute = walkAt("2026-12-07T17:04:00Z")
+        assertEquals(listOf(Instant.parse("2026-12-07T17:04:00Z"), Instant.parse("2026-12-07T17:10:30Z")), listOf(atMinute.startDeparture, atMinute.endArrival))
+        assertEquals("The same within the minute", atMinute, walkAt("2026-12-07T17:04:40Z"))
+        assertEquals("Then the next minute", Instant.parse("2026-12-07T17:05:00Z"), walkAt("2026-12-07T17:05:00Z").startDeparture)
+        assertEquals(listOf("r-1"), missedFrom.alternatives(listOf(walk, raptor), 0, Instant.parse("2026-12-07T17:04:00Z")).sameRoute.map { it.id })
+
+        assertEquals(listOf<Any>(6, "Pribinova 8"), (walk.offer(asking = false) as TripText.Res).args)
+        val oneStep = journey("s-step", part("2026-12-07T17:00:00Z", "2026-12-07T17:00:20Z", null, "A", "B", type = 64))
+        assertEquals("Never 0 min", 1, (oneStep.offer(asking = false) as TripText.Res).args[0])
+    }
+
+    @Test
+    fun onlyWalkingLeftSearchesAgainForARide() {
+        val missedFrom = journey("s-trip", part("2026-12-07T17:00:00Z", "2026-12-07T17:20:00Z", "72", "A", "B"))
+        val walk = journey("s-walk", part("2026-12-07T17:00:00Z", "2026-12-07T17:06:30Z", null, "A", "Pribinova 8", type = 64))
+        val missed = TripMissed(part = 0, boarded = false)
+        val start = Instant.parse("2026-12-07T17:00:00Z")
+        val search = TripAlternativeSearch()
+        search.start(missed, start)
+        search.receive(listOf(walk), missed)
+        assertFalse("Not before 2 minutes", search.offer(missed, missedFrom, start.plusSeconds(60)).search)
+        assertTrue("Only walking left: again", search.offer(missed, missedFrom, start.plusSeconds(121)).search)
+        search.receive(listOf(walk, journey("r-later", part("2026-12-07T17:10:00Z", "2026-12-07T17:25:00Z", "73", "A", "B"))), missed)
+        assertFalse("A ride is left", search.offer(missed, missedFrom, start.plusSeconds(121)).search)
     }
 
     @Test
