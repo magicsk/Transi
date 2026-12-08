@@ -161,6 +161,9 @@ data class TripAlternatives(
 ) {
     val isEmpty get() = sameRoute.isEmpty() && others.isEmpty()
 
+    /** Whether one rides: walking the whole way never leaves, so it alone is no reason to stop searching. */
+    val hasRide get() = (sameRoute + others).any { journey -> journey.parts.any { !it.isWalk } }
+
     /** The earliest arrival. */
     val best get() = (sameRoute + others).minByOrNull { it.expectedArrival }
 }
@@ -279,7 +282,7 @@ class TripAlternativeSearch {
         val offered = missed.copy(alternatives = found?.let { journey.alternatives(it, missed.part, maxOf(now, missed.at ?: now)) })
         val answers = ride?.let(missed::canReuse) ?: false
         val due = startedAt?.let { seconds(it, now) >= 120 } ?: true
-        return Offer(offered, due && (!answers || offered.alternatives?.isEmpty != false))
+        return Offer(offered, due && (!answers || offered.alternatives?.hasRide != true))
     }
 
     fun start(missed: TripMissed, now: Instant) {
@@ -954,14 +957,29 @@ fun Journey.offer(asking: Boolean): TripText? {
     )
 }
 
-/** "Walk 12 min to Pribinova 8": the way on foot, for a journey without a ride; null without parts. */
+/** "Walk 12 min to Pribinova 8": walking the whole way, at least a minute; null for another journey without a ride. */
 private fun Journey.walkOffer(asking: Boolean): TripText? {
-    val first = parts.firstOrNull() ?: return null
-    val last = parts.last()
+    val walk = wholeWalk ?: return null
     return text(
         if (asking) R.string.trip_or_walk_instead else R.string.trip_walk_instead,
-        minutesBetween(first.startDeparture, last.endArrival), last.endStopName ?: text(R.string.trip_the_stop),
+        walk.shownMinutes, walk.endStopName ?: text(R.string.trip_the_stop),
     )
+}
+
+/** The whole way on foot: a single walk. */
+val Journey.wholeWalk: Part? get() = parts.singleOrNull()?.takeIf { it.isWalk }
+
+/** The whole minutes a walk is shown as, at least one. */
+val Part.shownMinutes get() = maxOf(1, minutesBetween(startDeparture, endArrival))
+
+/**
+ * Walking the whole way, leaving at the start of [now]'s minute (it never leaves without the traveler); whole minutes
+ * keep its length and arrival steady from one refresh to the next. Null for any other journey.
+ */
+fun Journey.walkingFrom(now: Instant): Journey? {
+    val walk = wholeWalk ?: return null
+    val minute = Instant.ofEpochSecond(Math.floorDiv(now.epochSecond, 60L) * 60)
+    return copy(parts = listOf(walk.copy(startDeparture = minute, endArrival = minute.plus(Duration.between(walk.startDeparture, walk.endArrival)))))
 }
 
 /**
@@ -1022,10 +1040,9 @@ fun Journey.lines(index: Int = 0): List<String?> = parts.drop(index).filter { !i
  * rides from the missed [index] on: the next two on its lines, then three others.
  */
 fun Journey.alternatives(found: List<Journey>, index: Int, now: Instant): TripAlternatives {
-    val upcoming = found.filter { journey ->
-        // Walking the whole way is a way too, which never leaves without the traveller.
-        val ride = journey.parts.firstOrNull { !it.isWalk } ?: return@filter journey.parts.isNotEmpty()
-        ride.startDeparture.expected(ride.delaySeconds) >= now
+    val upcoming = found.mapNotNull { journey ->
+        val ride = journey.parts.firstOrNull { !it.isWalk } ?: return@mapNotNull journey.walkingFrom(now)
+        journey.takeIf { ride.startDeparture.expected(ride.delaySeconds) >= now }
     }
     val lines = lines(index)
     return TripAlternatives(

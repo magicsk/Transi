@@ -68,6 +68,8 @@ import eu.magicsk.transi.data.models.legStops
 import eu.magicsk.transi.data.models.lines
 import eu.magicsk.transi.data.models.minutes
 import eu.magicsk.transi.data.models.minutesBetween
+import eu.magicsk.transi.data.models.shownMinutes
+import eu.magicsk.transi.data.models.wholeWalk
 import eu.magicsk.transi.data.models.resolve
 import eu.magicsk.transi.data.models.rideCount
 import eu.magicsk.transi.data.models.step
@@ -526,7 +528,8 @@ class TripDetailAdapter(
         journeys.forEach { alternative ->
             val parts = alternative.parts
             val last = parts.lastOrNull() ?: return@forEach
-            val ride = parts.firstOrNull { !it.isWalk } ?: return@forEach list.addView(walkAlternative(inflater, list, alternative, texts))
+            val ride = parts.firstOrNull { !it.isWalk }
+                ?: return@forEach run { if (alternative.wholeWalk != null) list.addView(walkAlternative(inflater, list, alternative, texts)) }
             val lastDelay = parts.lastOrNull { !it.isWalk }?.delaySeconds
             val lines = alternative.lines().map { it ?: "?" }
             val row = TripDetailAlternativeBinding.inflate(inflater, list, false)
@@ -551,13 +554,16 @@ class TripDetailAdapter(
         }
     }
 
-    /** Another connection on foot the whole way: a walk icon, its times and minutes. */
+    /** Walking the whole way: directions only, with a walk icon, its times and minutes; nothing to follow. */
     private fun walkAlternative(inflater: LayoutInflater, list: LinearLayout, alternative: Journey, texts: Texts): View {
         val context = list.context
         val first = alternative.parts.first()
         val last = alternative.parts.last()
-        val minutes = minutesBetween(first.startDeparture, last.endArrival)
+        val minutes = first.shownMinutes
         val row = TripDetailAlternativeBinding.inflate(inflater, list, false)
+        row.root.isClickable = false
+        row.root.foreground = null
+        row.alternativeChevron.isVisible = false
         val size = (24 * context.resources.displayMetrics.density).roundToInt()
         row.alternativeLines.addView(ImageView(context).apply {
             setImageResource(R.drawable.ic_directions_walk)
@@ -569,10 +575,6 @@ class TripDetailAdapter(
         row.alternativeStop.text = context.getString(R.string.trip_alternative_walk, minutes)
         row.root.contentDescription = context.getString(
             R.string.trip_alternative_walk_spoken, minutes, texts.spokenTime(first.startDeparture, null), texts.spokenTime(last.endArrival, null),
-        )
-        row.root.setOnClickListener { onAlternative(alternative) }
-        ViewCompat.replaceAccessibilityAction(
-            row.root, AccessibilityActionCompat.ACTION_CLICK, context.getString(R.string.trip_alternative_action), null,
         )
         return row.root
     }
