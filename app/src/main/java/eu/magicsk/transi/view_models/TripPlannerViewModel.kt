@@ -123,6 +123,8 @@ class TripPlannerViewModel @Inject constructor(
     private var pendingSearch: Boolean? = null
     /** Bumped by every change of criteria and every search; answers to an older one are dropped. */
     private var generation = 0
+    /** The search of this generation goes into the recents once it finds journeys; one that finds none never does. */
+    private var recordGeneration = -1
     private var paging = PagingDates(null, null)
     private val pagingSources = mutableSetOf<FetchSource>()
 
@@ -303,13 +305,18 @@ class TripPlannerViewModel @Inject constructor(
             restoredNowSearch = false
             next = next.copy(date = date, customDate = customDate)
             val criteria = next.criteria ?: return
-            next = next.copy(recents = next.recents.remember(criteria))
+            // A search saved before moves up now, keeping its journeys until new ones come; a new one is saved once it
+            // finds journeys (cacheJourneys), so a search that found none never fills a page of the recents.
+            val saved = next.recents.firstOrNull { it.id == criteria.id }
+            if (saved != null) next = next.copy(recents = next.recents.remember(saved))
         }
         generation++
+        recordGeneration = if (record) generation else -1
         pagingSources.clear()
         paging = PagingDates(next.date, next.date)
+        val moved = next.recents != current.recents
         setState { next.copy(journeys = null, loading = true, loadingMore = false, error = null, generation = generation) }
-        if (record) persistRecents()
+        if (moved) persistRecents()
         fetch(FetchSource.INITIAL)
     }
 
@@ -470,13 +477,21 @@ class TripPlannerViewModel @Inject constructor(
         cacheJourneys(journeys)
     }
 
-    /** The current search's recent keeps its first journeys, with the time and points they were searched for. */
+    /**
+     * The current search's recent keeps its first journeys, with the time and points they were searched for; a recorded
+     * search becomes the newest recent with its criteria as searched.
+     */
     private fun cacheJourneys(journeys: List<Journey>) {
-        val index = current.recents.indexOfFirst { it.id == current.searchId }
-        if (index < 0) return
-        val recents = current.recents.toMutableList()
+        val criteria = current.criteria ?: return
         val plan = searchPlan
-        recents[index] = recents[index].withJourneys(journeys, current.date, Instant.now(), plan?.from?.point, plan?.to?.point)
+        fun RecentTripSearch.saved() = withJourneys(journeys, current.date, Instant.now(), plan?.from?.point, plan?.to?.point)
+        val index = current.recents.indexOfFirst { it.id == criteria.id }
+        val recents = when {
+            recordGeneration == generation -> current.recents.remember(criteria.saved())
+            index >= 0 -> current.recents.toMutableList().also { it[index] = it[index].saved() }
+            else -> return
+        }
+        recordGeneration = -1
         setState { copy(recents = recents) }
         persistRecents()
     }
@@ -484,10 +499,12 @@ class TripPlannerViewModel @Inject constructor(
     private fun onRecentsLoaded(stored: List<RecentTripSearch>, killedSearch: RecentTripSearch?) {
         val made = current.recents
         val saveDuration = prefs.intPref(Prefs.TRIP_SAVE_DURATION, Prefs.TRIP_SAVE_DURATION_DEFAULT)
-        val restorable = stored.restorable(saveDuration, Instant.now()).filter { old -> made.none { it.id == old.id } }
+        // Searches that never found journeys were saved by earlier versions; only those lack the time they were found.
+        val restorable = stored.filter { it.tripSavedAt != null }.restorable(saveDuration, Instant.now())
+            .filter { old -> made.none { it.id == old.id } }
         recentsLoaded = true
         setState { copy(recents = (made + restorable).take(RECENT_SEARCH_LIMIT)) }
-        if (made.isNotEmpty()) persistRecents()
+        if (made.isNotEmpty() || stored.any { it.tripSavedAt == null }) persistRecents()
 
         // A fresh start opens a new trip, the recents one swipe away. Back after the process was killed: the search that
         // was on screen at its time, with its journeys whatever the save duration.
