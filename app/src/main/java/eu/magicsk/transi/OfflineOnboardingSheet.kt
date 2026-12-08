@@ -45,6 +45,8 @@ class OfflineOnboardingSheet : BottomSheetDialogFragment(R.layout.offline_onboar
         binding.offlineOnboardingTimetables.setOnCheckedChangeListener { _, checked ->
             // Also fires when the planner switch turns this on, or when the view state is restored.
             if (checked != timetableDatabase.isOfflineEnabled) timetableDatabase.setOfflineEnabled(checked)
+            // The offline planner needs the timetables: it goes off with them.
+            if (!checked) binding.offlineOnboardingTripPlanner.isChecked = false
         }
         binding.offlineOnboardingTripPlanner.setOnCheckedChangeListener { _, checked ->
             prefs.edit { putBoolean(Prefs.OFFLINE_TRIP_PLANNER, checked) }
