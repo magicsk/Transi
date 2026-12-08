@@ -248,7 +248,8 @@ class TripPlannerViewModel @Inject constructor(
     /** Back on the planner: a New trip whose "From" nobody changed follows the "Start new trips from" setting. */
     fun refreshNewTripOrigin() {
         if (current.criteria != null || current.to != null || current.from != filledOrigin) return
-        val origin = newTripOrigin() ?: return
+        // Null while waiting for a fix or the stops list: empty until then, rather than the stop it no longer starts from.
+        val origin = newTripOrigin()
         if (origin == current.from) return
         filledOrigin = origin
         setState { copy(from = origin) }
