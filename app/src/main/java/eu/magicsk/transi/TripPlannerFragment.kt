@@ -95,12 +95,15 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         binding.TripPlannerSettingsBtn.setOnClickListener {
             startActivity(Intent(requireContext(), SettingsActivity::class.java))
         }
+        // The pages beside the one shown are bound before a swipe reaches them.
+        pager.offscreenPageLimit = 1
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
-            override fun onPageSelected(position: Int) {
-                // While idle, the pager only follows its page to a new position after the pages changed.
-                if (pager.scrollState == ViewPager2.SCROLL_STATE_IDLE) return
-                val page = pagerAdapter.pages.getOrNull(position) ?: return
+            // Once a swipe has settled: switching the search while the page still moved redrew the pages mid-animation,
+            // and a fling past several pages switched at every one of them.
+            override fun onPageScrollStateChanged(scrollState: Int) {
+                if (scrollState != ViewPager2.SCROLL_STATE_IDLE) return
                 pager.post {
+                    val page = pagerAdapter.pages.getOrNull(pager.currentItem) ?: return@post
                     val state = viewModel.state.value ?: return@post
                     when {
                         page.isNewTrip -> if (state.criteria != null) viewModel.startNewTrip()

@@ -210,14 +210,22 @@ class TripPlannerAdapter : ListAdapter<TripPlannerRow, RecyclerView.ViewHolder>(
         val context = binding.root.context
         binding.TripPlannerJourneyHeader.text = journeyHeader(context, journey)
         val parts = binding.TripPlannerJourneyParts
-        parts.removeAllViews()
         val inflater = LayoutInflater.from(context)
+        // The steps already in the card are filled in again: inflating new ones on every bind made swiping between
+        // searches and each live delay stutter.
         journey.parts.forEachIndexed { index, part ->
-            parts.addView(
-                if (part.isWalk) walkRow(inflater, parts, part, last = index == journey.parts.lastIndex)
-                else transitRow(inflater, parts, part, showsDelay = index == firstRide && row.followsDelay, row.delay)
-            )
+            val shown = parts.getChildAt(index)?.tag
+            if (part.isWalk) {
+                val step = shown as? TripPlannerListStepWalkingBinding
+                    ?: TripPlannerListStepWalkingBinding.inflate(inflater, parts, false).also { parts.placeStep(index, it.root, it) }
+                bindWalk(step, part, last = index == journey.parts.lastIndex)
+            } else {
+                val step = shown as? TripPlannerListStepTransitBinding
+                    ?: TripPlannerListStepTransitBinding.inflate(inflater, parts, false).also { parts.placeStep(index, it.root, it) }
+                bindTransit(step, part, showsDelay = index == firstRide && row.followsDelay, row.delay)
+            }
         }
+        if (parts.childCount > journey.parts.size) parts.removeViews(journey.parts.size, parts.childCount - journey.parts.size)
 
         val card = binding.TripPlannerCard
         card.setOnClickListener { context.startActivity(TripDetailActivity.intent(context, journey)) }
@@ -233,17 +241,21 @@ class TripPlannerAdapter : ListAdapter<TripPlannerRow, RecyclerView.ViewHolder>(
         )
     }
 
-    private fun walkRow(inflater: LayoutInflater, parent: ViewGroup, part: Part, last: Boolean): View {
-        val row = TripPlannerListStepWalkingBinding.inflate(inflater, parent, false)
-        row.TripPlannerListStepWalkingText.text = walkText(parent.context, part)
-        val sameStop = part.startStopName == part.endStopName
-        row.TripPlannerListStepWalkingPlatform.showPlatform(part.endStopCode.takeUnless { sameStop || last })
-        return row.root
+    /** Puts [view] at [index], in place of a step of the other kind, with [step] as its tag for the next bind. */
+    private fun ViewGroup.placeStep(index: Int, view: View, step: Any) {
+        view.tag = step
+        if (index < childCount) removeViewAt(index)
+        addView(view, index)
     }
 
-    private fun transitRow(inflater: LayoutInflater, parent: ViewGroup, part: Part, showsDelay: Boolean, delay: Int?): View {
-        val row = TripPlannerListStepTransitBinding.inflate(inflater, parent, false)
-        val context = parent.context
+    private fun bindWalk(row: TripPlannerListStepWalkingBinding, part: Part, last: Boolean) {
+        row.TripPlannerListStepWalkingText.text = walkText(row.root.context, part)
+        val sameStop = part.startStopName == part.endStopName
+        row.TripPlannerListStepWalkingPlatform.showPlatform(part.endStopCode.takeUnless { sameStop || last })
+    }
+
+    private fun bindTransit(row: TripPlannerListStepTransitBinding, part: Part, showsDelay: Boolean, delay: Int?) {
+        val context = row.root.context
         row.TripPlannerListStepDelay.visibility = when {
             !showsDelay -> View.GONE
             delay == null -> View.INVISIBLE
@@ -274,7 +286,6 @@ class TripPlannerAdapter : ListAdapter<TripPlannerRow, RecyclerView.ViewHolder>(
         row.TripPlannerListStepArrivalStop.text = part.endStopName ?: error
         row.TripPlannerListStepArrivalStop.isSelected = true
         row.TripPlannerListStepArrivalPlatform.showPlatform(part.endStopCode)
-        return row.root
     }
 
     private fun TextView.showPlatform(code: String?) {
