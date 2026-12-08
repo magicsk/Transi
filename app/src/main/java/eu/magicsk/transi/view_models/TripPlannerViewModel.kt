@@ -349,6 +349,8 @@ class TripPlannerViewModel @Inject constructor(
         restoredNowSearch = time.restoredNow
         generation++
         pagingSources.clear()
+        // A search still waiting for a fix or the stops is for criteria no longer shown.
+        pendingSearch = null
         paging = pagingDatesFor(trip.orEmpty(), search.arrivalDepartureDate, search.arrivalDeparture)
         setState {
             copy(
