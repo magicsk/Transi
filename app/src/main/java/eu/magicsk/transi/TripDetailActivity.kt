@@ -650,7 +650,7 @@ class TripDetailActivity : AppCompatActivity() {
             val half = if (mark.icon == null) dp(12) else (mark.lift / 2).roundToInt()
             val bounds = if (mark.icon == null) Rect(x - half, y - half, x + half, y + half) else Rect(x - half, y - mark.lift.roundToInt(), x + half, y)
             if (!Rect.intersects(bounds, screen)) return@mapNotNull null
-            MapTalkBackView.Target(mark.label, bounds) { showMark(mark) }
+            MapTalkBackView.Target("${mark.label} ${mark.point.latitude},${mark.point.longitude}", mark.label, bounds) { showMark(mark) }
         }
     }
 

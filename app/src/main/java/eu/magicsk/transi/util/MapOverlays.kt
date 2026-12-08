@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -89,23 +90,25 @@ class MapCallout(private val map: MapLibreMap, private val view: TextView) {
  * right over the map that lets every touch through. [targets] lists what is on screen when TalkBack asks.
  */
 class MapTalkBackView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
-    class Target(val label: CharSequence, val bounds: Rect, val onClick: () -> Unit)
+    /** A marker on screen; [key] names what it stands for (a stop, a cluster), so its TalkBack item stays the same. */
+    class Target(val key: String, val label: CharSequence, val bounds: Rect, val onClick: () -> Unit)
 
     var targets: () -> List<Target> = { emptyList() }
-    private var shown = emptyList<Target>()
+    private val ids = StableIds()
+    private var shown = emptyMap<Int, Target>()
 
     private val helper = object : ExploreByTouchHelper(this) {
         override fun getVirtualViewAt(x: Float, y: Float): Int =
-            shown.indexOfLast { it.bounds.contains(x.toInt(), y.toInt()) }.takeIf { it >= 0 } ?: INVALID_ID
+            shown.entries.lastOrNull { it.value.bounds.contains(x.toInt(), y.toInt()) }?.key ?: INVALID_ID
 
         override fun getVisibleVirtualViews(virtualViewIds: MutableList<Int>) {
-            shown = targets()
-            virtualViewIds.addAll(shown.indices)
+            update()
+            virtualViewIds.addAll(shown.keys)
         }
 
         @Suppress("DEPRECATION") // ExploreByTouchHelper still requires the parent bounds.
         override fun onPopulateNodeForVirtualView(virtualViewId: Int, node: AccessibilityNodeInfoCompat) {
-            val target = shown.getOrNull(virtualViewId)
+            val target = shown[virtualViewId]
             node.contentDescription = target?.label ?: ""
             node.setBoundsInParent(target?.bounds ?: Rect())
             if (target != null) node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
@@ -113,7 +116,7 @@ class MapTalkBackView @JvmOverloads constructor(context: Context, attrs: Attribu
 
         override fun onPerformActionForVirtualView(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
             if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
-            val target = shown.getOrNull(virtualViewId) ?: return false
+            val target = shown[virtualViewId] ?: return false
             target.onClick()
             return true
         }
@@ -124,8 +127,46 @@ class MapTalkBackView @JvmOverloads constructor(context: Context, attrs: Attribu
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
-    /** After the camera or the markers changed. */
-    fun refresh() = helper.invalidateRoot()
+    /** After the camera or the markers changed; TalkBack asks for the markers itself when it starts. */
+    fun refresh() {
+        if (context.getSystemService(AccessibilityManager::class.java)?.isEnabled != true) return
+        update()
+        helper.invalidateRoot()
+    }
+
+    /**
+     * Each marker keeps its item while on screen, so a camera move never hands TalkBack's focus to another stop; one
+     * that left drops the focus, as its item is gone for good.
+     */
+    private fun update() {
+        val targets = targets().distinctBy { it.key }
+        val retired = ids.update(targets.map { it.key })
+        shown = targets.associateBy { ids[it.key]!! }
+        val focused = helper.accessibilityFocusedVirtualViewId
+        if (focused in retired) {
+            // Outside the node queries this runs in.
+            post { helper.getAccessibilityNodeProvider(this)?.performAction(focused, AccessibilityNodeInfoCompat.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null) }
+        }
+    }
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean = helper.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
+}
+
+/**
+ * Virtual view ids that stay with their keys: a key keeps its id while it is listed, and an id whose key left is never
+ * given out again, so nothing can inherit an item TalkBack still points at.
+ */
+class StableIds {
+    private var ids = emptyMap<String, Int>()
+    private var next = 0
+
+    /** Gives [keys] their ids, the earlier ones where they had one; returns the ids of the keys no longer listed. */
+    fun update(keys: Collection<String>): Set<Int> {
+        val updated = keys.associateWith { ids[it] ?: next++ }
+        val retired = ids.values.toSet() - updated.values.toSet()
+        ids = updated
+        return retired
+    }
+
+    operator fun get(key: String): Int? = ids[key]
 }

@@ -405,13 +405,16 @@ class MapFragment : Fragment(R.layout.fragment_map) {
             if (count != null) {
                 val half = dp(20)
                 MapTalkBackView.Target(
-                    resources.getQuantityString(R.plurals.map_cluster_stops, count, count), Rect(x - half, y - half, x + half, y + half),
+                    "cluster ${feature.getNumberProperty(CLUSTER_ID)}", resources.getQuantityString(R.plurals.map_cluster_stops, count, count),
+                    Rect(x - half, y - half, x + half, y + half),
                 ) { openCluster(point) }
             } else {
                 val stop = stopOf(feature) ?: return@mapNotNull null
-                MapTalkBackView.Target(stop.name, Rect(x - iconHeight / 2, y - iconHeight, x + iconHeight / 2, y)) { tapStop(stop) }
+                MapTalkBackView.Target("stop ${stop.id}", stop.name, Rect(x - iconHeight / 2, y - iconHeight, x + iconHeight / 2, y)) {
+                    tapStop(stop)
+                }
             }
-        }.distinctBy { it.label to it.bounds }
+        }
     }
 
     private fun restoreSheet() {
@@ -608,6 +611,7 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         private const val STOP_ICON = "stop"
         private const val STOP_ID = "id"
         private const val POINT_COUNT = "point_count"
+        private const val CLUSTER_ID = "cluster_id"
         /** The smallest stop counts each cluster image stands for: the exact count up to 9, then "10+" and so on. */
         private val CLUSTER_BUCKETS = listOf(4, 5, 6, 7, 8, 9, 10, 20, 50, 100, 200, 500, 1000)
         private val CLUSTER_PLUS = CLUSTER_BUCKETS.indexOf(10)
