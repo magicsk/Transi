@@ -104,6 +104,8 @@ class MapFragment : Fragment(R.layout.fragment_map) {
     private var calloutStop: Stop? = null
     private var tableAdapter: MHDTableAdapter? = null
     private var shownStops: Map<Int, Stop> = emptyMap()
+    // MapLibre may reuse a cluster_id for another group once the stops change, so TalkBack keys carry the stops' revision.
+    private var stopsRevision = 0
     private var topInset = 0
     private var boardLive = false
 
@@ -339,6 +341,7 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         val shown = stops.filter { it.id > 0 }.associateBy { it.id }
         if (shown.isEmpty() || shown == shownStops) return
         shownStops = shown
+        stopsRevision++
         source.setGeoJson(FeatureCollection.fromFeatures(shown.values.map { stop ->
             Feature.fromGeometry(Point.fromLngLat(stop.lng, stop.lat)).apply { addNumberProperty(STOP_ID, stop.id) }
         }))
@@ -405,7 +408,7 @@ class MapFragment : Fragment(R.layout.fragment_map) {
             if (count != null) {
                 val half = dp(20)
                 MapTalkBackView.Target(
-                    "cluster ${feature.getNumberProperty(CLUSTER_ID)}", resources.getQuantityString(R.plurals.map_cluster_stops, count, count),
+                    "cluster $stopsRevision:${feature.getNumberProperty(CLUSTER_ID)}", resources.getQuantityString(R.plurals.map_cluster_stops, count, count),
                     Rect(x - half, y - half, x + half, y + half),
                 ) { openCluster(point) }
             } else {
