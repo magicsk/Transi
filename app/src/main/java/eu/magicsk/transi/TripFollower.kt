@@ -233,8 +233,8 @@ class TripFollower(
             else -> stopList.stop(part.startStationId, part.startStopName, part.startStopCode)
         }
         val last = journey.parts.last()
-        // A trip to an address or place keeps its last walk there.
-        val to = stopList.stop(last.endStationId, last.endStopName, null) ?: journeyEndPlace(last)
+        // A trip to an address or place keeps its last walk there, also to a place named like a stop.
+        val to = journeyEndPlace(last) ?: stopList.stop(last.endStationId, last.endStopName, null)
         if (from == null || to == null) {
             alternativeSearch.receive(emptyList(), missed)
             return

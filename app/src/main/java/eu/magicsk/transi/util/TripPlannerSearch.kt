@@ -307,10 +307,11 @@ fun mergePlannedJourneys(current: List<Journey>, new: List<Journey>, arrivalDepa
 
 /**
  * Where a journey that ends with a walk to a place, or to where the rider was, ends: that point as a place, labelled as
- * the walk's end. Null when [last] is not such a walk.
+ * the walk's end, also when a stop has that name. Null when [last] is not such a walk: a ride, or a walk to a stop, which
+ * has its platform or station.
  */
 fun journeyEndPlace(last: Part): Stop? {
-    if (!last.isWalk) return null
+    if (!last.isWalk || last.endStopCode != null || last.endStationId != null) return null
     val gps = last.endStopGps ?: return null
     return placeStop(last.endStopName ?: return null, "", gps.lat, gps.lon)
 }
