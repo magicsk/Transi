@@ -40,7 +40,20 @@ data class Journey(
             if (it.isWalk) ROUTE_TYPE_WALK
             else listOf(it.startDeparture.epochMinute, it.endArrival.epochMinute, it.routeShortName, it.startStopName, it.endStopName)
         }
+
+    /**
+     * Which trip this is for following and scheduling: the same rides ([sameRidesKey]) from and to the same places, so
+     * trips on one bus walking on to different addresses stay apart. Worked out from the journey, also a saved one.
+     */
+    val tripKey: List<Any?>
+        get() = sameRidesKey + listOf(
+            parts.firstOrNull()?.takeIf { it.isWalk }?.startStopGps?.rounded,
+            parts.lastOrNull()?.takeIf { it.isWalk }?.endStopGps?.rounded,
+        )
 }
+
+/** About 10 m, so the same place planned twice matches. */
+private val StopGps.rounded get() = Math.round(lat * 10_000) to Math.round(lon * 10_000)
 
 data class Part(
     val startStopName: String?,

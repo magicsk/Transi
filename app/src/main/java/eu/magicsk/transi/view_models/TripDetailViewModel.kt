@@ -76,7 +76,7 @@ class TripDetailViewModel @Inject constructor(
         mutableState.value?.journey?.let(::requestShapes)
         viewModelScope.launch {
             followedTrips.trip.collect { trip ->
-                update { copy(followed = trip?.takeIf { it.journey.sameRidesKey == journey.sameRidesKey }) }
+                update { copy(followed = trip?.takeIf { it.journey.tripKey == journey.tripKey }) }
             }
         }
         viewModelScope.launch {

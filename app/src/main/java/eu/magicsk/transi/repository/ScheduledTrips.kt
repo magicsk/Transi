@@ -50,7 +50,7 @@ class ScheduledTrips @Inject constructor(@ApplicationContext private val context
 
     fun trip(id: String?): ScheduledTrip? = current.value.firstOrNull { it.id == id }
 
-    fun trip(journey: Journey): ScheduledTrip? = current.value.firstOrNull { it.journey.sameRidesKey == journey.sameRidesKey }
+    fun trip(journey: Journey): ScheduledTrip? = current.value.firstOrNull { it.journey.tripKey == journey.tripKey }
 
     /** Schedules [journey] with the times from Settings, which it keeps if they change later. */
     fun schedule(journey: Journey) {
