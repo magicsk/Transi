@@ -17,6 +17,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import eu.magicsk.transi.util.journeyEndPlace
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -386,6 +387,20 @@ class OfflineRoutingEngineTest {
             listOf("Alpha A 08:00:00 100 false null", "Beta A 08:05:00 101 true 42", "Gamma null 08:10:00 102 false null"),
             part.stops!!.map { "${it.name} ${it.platform} ${clock.format(it.time)} ${it.zone} ${it.isRequestStop} ${it.stopId}" },
         )
+    }
+
+    @Test
+    fun aWalkToAStopKeepsItsStationSoOnlyAPlaceIsAPoint() {
+        // Gamma has no platform letter; the stops list knows its station.
+        val gamma = Stop(5, 77, "Gamma", "", "", 0, 48.3, LON, null)
+        val here = OfflineTripEnd.Point(48.3005, LON, "Here")
+        val walk = planner(emptyList()).find(here, named("Gamma", 48.3), time(8, 0), stops = listOf(gamma))!!.journeys.single().parts.single()
+        assertEquals("walk Here 08:00:00 → Gamma 08:01:00", describe(Journey("o-1", listOf(walk), null)))
+        assertEquals(listOf(null, 77), listOf(walk.startStationId, walk.endStationId))
+        assertNull("A stop, not a place", journeyEndPlace(walk))
+        val back = planner(emptyList()).find(named("Gamma", 48.3), here, time(8, 0), stops = listOf(gamma))!!.journeys.single().parts.single()
+        assertEquals(listOf(77, null), listOf(back.startStationId, back.endStationId))
+        assertEquals("Here", journeyEndPlace(back)?.name)
     }
 
     @Test
