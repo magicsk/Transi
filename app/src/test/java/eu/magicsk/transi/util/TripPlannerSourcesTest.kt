@@ -385,15 +385,33 @@ class TripPlannerSourcesTest {
         // 390 s on foot, found a while ago.
         val walk = journey("s-walk", part("2026-12-07T16:50:00Z", "2026-12-07T16:56:30Z", null, "A", "Pribinova 8", type = 64))
         fun walkAt(now: String) = missedFrom.alternatives(listOf(walk, raptor), 0, Instant.parse(now)).others.single().parts.single()
-        val atMinute = walkAt("2026-12-07T17:04:00Z")
-        assertEquals(listOf(Instant.parse("2026-12-07T17:04:00Z"), Instant.parse("2026-12-07T17:10:30Z")), listOf(atMinute.startDeparture, atMinute.endArrival))
-        assertEquals("The same within the minute", atMinute, walkAt("2026-12-07T17:04:40Z"))
-        assertEquals("Then the next minute", Instant.parse("2026-12-07T17:05:00Z"), walkAt("2026-12-07T17:05:00Z").startDeparture)
+        val onMinute = walkAt("2026-12-07T17:04:00Z")
+        assertEquals(
+            "On a whole minute: leaves then",
+            listOf(Instant.parse("2026-12-07T17:04:00Z"), Instant.parse("2026-12-07T17:10:30Z")),
+            listOf(onMinute.startDeparture, onMinute.endArrival),
+        )
+        val within = walkAt("2026-12-07T17:04:40Z")
+        assertEquals("Shown leaving the next minute", Instant.parse("2026-12-07T17:05:00Z"), within.startDeparture)
+        assertTrue("Never arriving sooner than it can", within.endArrival >= Instant.parse("2026-12-07T17:04:40Z").plusSeconds(390))
+        assertEquals("The same within the minute", within, walkAt("2026-12-07T17:04:01Z"))
+        assertEquals("Then the next minute", Instant.parse("2026-12-07T17:06:00Z"), walkAt("2026-12-07T17:05:20Z").startDeparture)
         assertEquals(listOf("r-1"), missedFrom.alternatives(listOf(walk, raptor), 0, Instant.parse("2026-12-07T17:04:00Z")).sameRoute.map { it.id })
 
         assertEquals(listOf<Any>(6, "Pribinova 8"), (walk.offer(asking = false) as TripText.Res).args)
         val oneStep = journey("s-step", part("2026-12-07T17:00:00Z", "2026-12-07T17:00:20Z", null, "A", "B", type = 64))
         assertEquals("Never 0 min", 1, (oneStep.offer(asking = false) as TripText.Res).args[0])
+    }
+
+    @Test
+    fun aBusArrivingFirstRanksAboveWalking() {
+        val missedFrom = journey("s-trip", part("2026-12-07T07:30:00Z", "2026-12-07T07:50:00Z", "72", "A", "B"))
+        // 6½ min on foot at 08:40:40 really arrives 08:47:10; the bus arrives 08:47.
+        val walk = journey("s-walk", part("2026-12-07T07:00:00Z", "2026-12-07T07:06:30Z", null, "A", "Pribinova 8", type = 64))
+        val bus = journey("s-bus", part("2026-12-07T07:42:00Z", "2026-12-07T07:47:00Z", "83", "A", "Pribinova"))
+        val alternatives = missedFrom.alternatives(listOf(walk, bus), 0, Instant.parse("2026-12-07T07:40:40Z"))
+        assertEquals(listOf("s-bus", "s-walk"), alternatives.others.map { it.id })
+        assertEquals("s-bus", alternatives.best?.id)
     }
 
     @Test
