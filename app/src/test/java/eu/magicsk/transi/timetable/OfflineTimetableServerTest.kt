@@ -8,6 +8,7 @@ import eu.magicsk.transi.data.remote.responses.Stop
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
@@ -109,6 +110,7 @@ class OfflineTimetableServerTest {
             assertFalse(coversTrains(Instant.parse("2026-12-14T07:00:00Z"), lastTrainsDay))
 
             val differences = ArrayList<String>()
+            var compared = 0
             for (q in queries) {
                 val server = File(dir, "server/${q.name}.json")
                 if (!server.exists()) continue
@@ -126,6 +128,7 @@ class OfflineTimetableServerTest {
                 val warmMs = (1..5).map { System.nanoTime().also { search() }.let(::elapsed) }
                 println("\n${q.name}: first search $coldMs ms (day loads ${dayLoadMs.values.sum()} ms so far), warm ${warmMs.minOrNull()}–${warmMs.maxOrNull()} ms, next page ${found.next.date}")
                 differences += compare(q.name, found.journeys, server)
+                compared++
                 q.nextPage?.let { File(dir, "server/$it.json") }?.takeIf { it.exists() }?.let { nextServer ->
                     started = System.nanoTime()
                     val next = search(found.next)
@@ -134,6 +137,8 @@ class OfflineTimetableServerTest {
                 }
             }
             dayLoadMs.toSortedMap().forEach { (day, ms) -> println("loaded $day in $ms ms: ${days[day]!!.trips.size} trips, ${days[day]!!.routes.size} routes") }
+            // The server's answers come with the timetables: without any this compared nothing.
+            assertTrue("No server answers in $dir/server", compared > 0)
             assertEquals(emptyList<String>(), differences)
         }
     }
