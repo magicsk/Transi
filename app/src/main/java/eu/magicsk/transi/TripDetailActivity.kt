@@ -470,15 +470,17 @@ class TripDetailActivity : AppCompatActivity() {
     }
 
     private fun showDots(style: Style) {
-        style.getSourceAs<GeoJsonSource>(DOTS)?.setGeoJson(FeatureCollection.fromFeatures(dots.map { dot ->
+        style.getSourceAs<GeoJsonSource>(DOTS)?.setGeoJson(FeatureCollection.fromFeatures(dots.mapIndexed { index, dot ->
             Feature.fromGeometry(dot.point.toPoint()).apply {
+                // A tap finds the dot by this: the map hands back positions rebuilt from its tiles, not the ones given.
+                addNumberProperty(DOT_INDEX, index)
                 addStringProperty(COLOR, ColorUtils.colorToRgbaString(dot.color))
                 addBooleanProperty(SELECTED, dot === highlighted)
             }
         }))
     }
 
-    /** Walks dotted grey; rides in their line's color over a casing, along the roads and tracks once their shape loaded. */
+    /** Walks dotted gray; rides in their line's color over a casing, along the roads and tracks once their shape loaded. */
     private fun drawLines(style: Style, journey: Journey) {
         val dark = isDarkTheme(resources)
         val parts = journey.parts
@@ -624,8 +626,7 @@ class TripDetailActivity : AppCompatActivity() {
             map.queryRenderedFeatures(area, PIN_LAYER).firstNotNullOfOrNull { feature ->
                 pins.firstOrNull { it.icon == feature.getStringProperty(ICON) }
             } ?: map.queryRenderedFeatures(area, DOT_LAYER).firstNotNullOfOrNull { feature ->
-                val point = feature.geometry() as? Point ?: return@firstNotNullOfOrNull null
-                dots.firstOrNull { it.point.latitude == point.latitude() && it.point.longitude == point.longitude() }
+                feature.getNumberProperty(DOT_INDEX)?.toInt()?.let(dots::getOrNull)
             }
         }
         if (hit == null) callout?.hide() else showMark(hit)
@@ -682,6 +683,7 @@ class TripDetailActivity : AppCompatActivity() {
         private const val COLOR = "color"
         private const val SELECTED = "selected"
         private const val ICON = "icon"
+        private const val DOT_INDEX = "index"
         private val STABLE_STATES = setOf(
             BottomSheetBehavior.STATE_COLLAPSED, BottomSheetBehavior.STATE_HALF_EXPANDED, BottomSheetBehavior.STATE_EXPANDED,
         )
