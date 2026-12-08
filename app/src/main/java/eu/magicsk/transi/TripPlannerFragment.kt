@@ -109,12 +109,15 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
             override fun onPageScrollStateChanged(scrollState: Int) {
                 if (scrollState == ViewPager2.SCROLL_STATE_DRAGGING) userSwiping = true
                 if (scrollState != ViewPager2.SCROLL_STATE_IDLE) return
+                // The page it settled on, by its search: one saved before the handler runs can move the pages under it.
+                val settled = pagerAdapter.pages.getOrNull(pager.currentItem)?.searchId
                 pager.post {
-                    // Another drag began meanwhile; its own end decides.
-                    if (pager.scrollState != ViewPager2.SCROLL_STATE_IDLE) return@post
+                    // The view is gone, or another drag began meanwhile, whose own end decides.
+                    if (!pager.isAttachedToWindow || pager.scrollState != ViewPager2.SCROLL_STATE_IDLE) return@post
                     val swiped = userSwiping
                     userSwiping = false
-                    val page = pagerAdapter.pages.getOrNull(pager.currentItem) ?: return@post
+                    val page = pagerAdapter.pages.firstOrNull { it.searchId == settled }
+                        ?: pagerAdapter.pages.getOrNull(pager.currentItem) ?: return@post
                     val state = viewModel.state.value ?: return@post
                     when {
                         page.isNewTrip && state.criteria != null -> viewModel.startNewTrip()
