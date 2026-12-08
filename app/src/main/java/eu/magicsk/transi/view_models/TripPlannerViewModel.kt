@@ -223,7 +223,9 @@ class TripPlannerViewModel @Inject constructor(
     fun setArrivalDeparture(value: ArrivalDeparture) {
         if (value == current.arrivalDeparture) return
         setState { copy(arrivalDeparture = value) }
-        if (!currentSearchMatchesCriteria()) requestSearch()
+        // Back to the mode its saved search has: that search again, and the other mode's answer still on its way is
+        // dropped instead of shown and saved as this one's.
+        if (currentSearchMatchesCriteria()) showRecentSearch(current.searchId) else requestSearch()
     }
 
     fun setDate(value: Instant) {
