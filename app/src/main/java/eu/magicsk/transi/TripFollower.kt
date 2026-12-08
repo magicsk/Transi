@@ -32,7 +32,7 @@ import eu.magicsk.transi.repository.FollowedTrips
 import eu.magicsk.transi.repository.IdsbkSession
 import eu.magicsk.transi.repository.LiveBoard
 import eu.magicsk.transi.util.gps
-import eu.magicsk.transi.util.journeyEndPlace
+import eu.magicsk.transi.util.journeyDestination
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -232,9 +232,8 @@ class TripFollower(
             fix != null -> stopList.filter { it.id > 0 }.minByOrNull { fix.gps.distance(it.gps) }
             else -> stopList.stop(part.startStationId, part.startStopName, part.startStopCode)
         }
-        val last = journey.parts.last()
-        // A trip to an address or place keeps its last walk there, also to a place named like a stop.
-        val to = journeyEndPlace(last) ?: stopList.stop(last.endStationId, last.endStopName, null)
+        // A trip to an address or place keeps going there, with the walk, also to a place named like a stop.
+        val to = journeyDestination(journey, stopList)
         if (from == null || to == null) {
             alternativeSearch.receive(emptyList(), missed)
             return

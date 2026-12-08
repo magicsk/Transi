@@ -7,6 +7,7 @@ import eu.magicsk.transi.data.models.BRATISLAVA
 import eu.magicsk.transi.data.models.Journey
 import eu.magicsk.transi.data.models.Part
 import eu.magicsk.transi.data.models.ServerTripAnswer
+import eu.magicsk.transi.data.models.stop
 import eu.magicsk.transi.data.models.withPlaces
 import eu.magicsk.transi.data.models.transferBuffers
 import eu.magicsk.transi.data.remote.responses.Stop
@@ -315,6 +316,16 @@ fun journeyEndPlace(last: Part): Stop? {
     if (!last.isWalk || last.endStopCode != null || last.endStationId != null) return null
     val gps = last.endStopGps ?: return null
     return placeStop(last.endStopName ?: return null, "", gps.lat, gps.lon)
+}
+
+/**
+ * Where a followed [journey]'s other connections go: the address or place it was planned to, also when a planner that
+ * only knows stops ended it at the stop nearest that; else the place its last walk ends at; else its last stop.
+ */
+fun journeyDestination(journey: Journey, stops: List<Stop>): Stop? {
+    journey.placeEnd?.let { return placeStop(it.name, "", it.gps.lat, it.gps.lon) }
+    val last = journey.parts.lastOrNull() ?: return null
+    return journeyEndPlace(last) ?: stops.stop(last.endStationId, last.endStopName, null)
 }
 
 /**

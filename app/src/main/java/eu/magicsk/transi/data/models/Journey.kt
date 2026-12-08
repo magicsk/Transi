@@ -33,8 +33,8 @@ data class Journey(
      * Where a trip from or to an address or place starts or ends, as it was picked; null for a stop and for the current
      * location. Part of [tripKey]; null in journeys saved before it was kept.
      */
-    val placeStart: StopGps? = null,
-    val placeEnd: StopGps? = null,
+    val placeStart: JourneyPlace? = null,
+    val placeEnd: JourneyPlace? = null,
 ) {
     val isRaptor get() = id.startsWith(RAPTOR_JOURNEY_PREFIX)
     val isImhd get() = id.startsWith(IMHD_JOURNEY_PREFIX)
@@ -53,13 +53,17 @@ data class Journey(
      * places, so trips on one bus walking on to different addresses stay apart. Where the rider stood when searching
      * from the current location, or a stop's position filled in later, never counts.
      */
-    val tripKey: List<Any?> get() = sameRidesKey + listOf(placeStart, placeEnd)
+    val tripKey: List<Any?> get() = sameRidesKey + listOf(placeStart?.gps, placeEnd?.gps)
 }
+
+/** An address or place a trip was planned from or to, by its name and position as picked. */
+data class JourneyPlace(val name: String, val gps: StopGps)
 
 /** These journeys between [from] and [to], with an address or place among them kept as [Journey.placeStart] or [Journey.placeEnd]. */
 fun List<Journey>.withPlaces(from: Stop?, to: Stop?): List<Journey> {
-    val start = from?.takeIf { it.type == "place" }?.let { StopGps(lon = it.lng, lat = it.lat) }
-    val end = to?.takeIf { it.type == "place" }?.let { StopGps(lon = it.lng, lat = it.lat) }
+    fun place(stop: Stop?) = stop?.takeIf { it.type == "place" }?.let { JourneyPlace(it.name, StopGps(lon = it.lng, lat = it.lat)) }
+    val start = place(from)
+    val end = place(to)
     if (start == null && end == null) return this
     return map { it.copy(placeStart = start, placeEnd = end) }
 }
