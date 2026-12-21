@@ -14,8 +14,9 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="15dp"
         android:paddingTop="15dp"
-        android:fontFamily="@font/roboto_medium"
+        android:fontFamily="@font/google_sans_flex_rounded"
         android:text="@string/ops"
+        android:textStyle="bold"
         android:textSize="24sp"/>
 
     <ScrollView

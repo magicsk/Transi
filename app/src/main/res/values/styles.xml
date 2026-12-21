@@ -32,6 +32,28 @@
         <item name="rippleColor">@color/destructive_button_ripple</item>
     </style>
 
+    <!-- The type scale's headlines and large titles (dialog, sheet and top app bar titles) in the rounded title font;
+         body and label text keeps the system font. Set by every Theme.Transi variant. -->
+    <style name="TextAppearance.Transi.HeadlineLarge" parent="TextAppearance.Material3.HeadlineLarge">
+        <item name="android:fontFamily">@font/google_sans_flex_rounded</item>
+        <item name="fontFamily">@font/google_sans_flex_rounded</item>
+    </style>
+
+    <style name="TextAppearance.Transi.HeadlineMedium" parent="TextAppearance.Material3.HeadlineMedium">
+        <item name="android:fontFamily">@font/google_sans_flex_rounded</item>
+        <item name="fontFamily">@font/google_sans_flex_rounded</item>
+    </style>
+
+    <style name="TextAppearance.Transi.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:fontFamily">@font/google_sans_flex_rounded</item>
+        <item name="fontFamily">@font/google_sans_flex_rounded</item>
+    </style>
+
+    <style name="TextAppearance.Transi.TitleLarge" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:fontFamily">@font/google_sans_flex_rounded</item>
+        <item name="fontFamily">@font/google_sans_flex_rounded</item>
+    </style>
+
     <!-- Settings rows: the list item type scale with tighter tracking. -->
     <style name="TextAppearance.Transi.PreferenceTitle" parent="TextAppearance.Material3.BodyLarge">
         <item name="android:letterSpacing">0.01</item>

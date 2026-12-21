@@ -36,6 +36,10 @@
         <item name="colorMyBackground">@color/md_theme_light_background</item>
         <item name="colorMyContainer">?colorPrimaryContainer</item>
         <item name="colorOnMyContainer">?colorOnPrimaryContainer</item>
+        <item name="textAppearanceHeadlineLarge">@style/TextAppearance.Transi.HeadlineLarge</item>
+        <item name="textAppearanceHeadlineMedium">@style/TextAppearance.Transi.HeadlineMedium</item>
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.Transi.HeadlineSmall</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.Transi.TitleLarge</item>
     </style>
 
     <style name="Theme.Transi.NoActionBar">
@@ -46,7 +50,7 @@
     <!-- Title row of the main tabs (Trip planner, Table, Timetables): headline-medium, bold as the titles were. -->
     <style name="Widget.Transi.ScreenTitle" parent="">
         <item name="android:textAppearance">?attr/textAppearanceHeadlineMedium</item>
-        <item name="android:fontFamily">@font/roboto_medium</item>
+        <item name="android:textStyle">bold</item>
         <item name="android:minHeight">48dp</item>
         <item name="android:gravity">center_vertical</item>
         <item name="android:singleLine">true</item>
