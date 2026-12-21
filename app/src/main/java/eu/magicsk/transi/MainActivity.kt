@@ -25,6 +25,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
+import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.navigation.NavController
 import androidx.navigation.fragment.NavHostFragment
@@ -232,8 +233,13 @@ class MainActivity : AppCompatActivity() {
         }
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
 
-        // Applied in the same frame as the switch: waiting for the next insets pass shows the screen shifted for a frame.
-        navController.addOnDestinationChangedListener { _, _, _ -> applyHostTopMargin() }
+        // Applied when the screens swap, in that same frame. Applying it on the destination change moves the outgoing screen
+        // by the status bar until the incoming one is ready; waiting for the next insets pass shifts the new one. A predictive
+        // back gesture reports the change when it starts and commits it, with the new destination, only when it completes.
+        navHostFragment.childFragmentManager.addOnBackStackChangedListener(object : FragmentManager.OnBackStackChangedListener {
+            override fun onBackStackChanged() = applyHostTopMargin()
+            override fun onBackStackChangeCommitted(fragment: Fragment, pop: Boolean) = applyHostTopMargin()
+        })
         binding.navView.setupWithNavController(navController)
         binding.navView.setOnItemSelectedListener { item ->
             if (supportFragmentManager.backStackEntryCount > 0) closeSearch()
