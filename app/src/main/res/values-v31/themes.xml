@@ -36,5 +36,9 @@
         <item name="colorMyBackground">@android:color/system_neutral1_50</item>
         <item name="colorMyContainer">?colorPrimaryContainer</item>
         <item name="colorOnMyContainer">?colorOnPrimaryContainer</item>
+        <item name="textAppearanceHeadlineLarge">@style/TextAppearance.Transi.HeadlineLarge</item>
+        <item name="textAppearanceHeadlineMedium">@style/TextAppearance.Transi.HeadlineMedium</item>
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.Transi.HeadlineSmall</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.Transi.TitleLarge</item>
     </style>
 </resources>

@@ -14,6 +14,7 @@ import androidx.fragment.app.commit
 import dagger.hilt.android.AndroidEntryPoint
 import eu.magicsk.transi.databinding.ActivityStopPickerBinding
 import eu.magicsk.transi.repository.FollowedTrips
+import eu.magicsk.transi.util.TOP_APP_BAR_INSETS
 import javax.inject.Inject
 
 /** Picks a stop for Settings; the result is its id, -1 for Actual location. */
@@ -29,12 +30,17 @@ class StopPickerActivity : AppCompatActivity() {
         setContentView(binding.root)
         TripQuestion.attach(this, followedTrips)
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { root, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val bars = insets.getInsets(TOP_APP_BAR_INSETS)
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            root.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = maxOf(bars.bottom, ime.bottom))
+            // The bar reaches under the status bar; the root keeps everything, the bar included, clear of the sides,
+            // the navigation bar and the keyboard.
+            binding.pickerToolbar.updatePadding(top = bars.top)
+            root.updatePadding(left = bars.left, right = bars.right, bottom = maxOf(bars.bottom, ime.bottom))
             WindowInsetsCompat.CONSUMED
         }
         binding.pickerToolbar.setNavigationOnClickListener { finish() }
+        // The list scrolls inside the card's rounded corners.
+        binding.pickerContainer.clipToOutline = true
         if (savedInstanceState == null) {
             supportFragmentManager.commit {
                 replace(

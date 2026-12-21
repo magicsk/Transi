@@ -25,9 +25,12 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
+import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.navigation.NavController
 import androidx.navigation.fragment.NavHostFragment
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavOptions
 import androidx.navigation.ui.NavigationUI
 import androidx.navigation.ui.setupWithNavController
 import dagger.hilt.android.AndroidEntryPoint
@@ -216,8 +219,8 @@ class MainActivity : AppCompatActivity() {
             )
             // The top margin is the status bar strip; statusBarBackground fills it. The map runs under the status bar
             // and pads its own controls (MapFragment).
-            val mapShown = navController.currentDestination?.id == R.id.navigationMap
-            binding.navHostFragment.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = if (mapShown) 0 else bars.top }
+            statusBarInset = bars.top
+            applyHostTopMargin()
             binding.navView.isVisible = !imeVisible
             binding.navView.updatePadding(bottom = bars.bottom)
             WindowInsetsCompat.CONSUMED
@@ -230,11 +233,29 @@ class MainActivity : AppCompatActivity() {
         }
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
 
-        navController.addOnDestinationChangedListener { _, _, _ -> ViewCompat.requestApplyInsets(view) }
+        // Applied when the screens swap, in that same frame. Applying it on the destination change moves the outgoing screen
+        // by the status bar until the incoming one is ready; waiting for the next insets pass shifts the new one. A predictive
+        // back gesture reports the change when it starts and commits it, with the new destination, only when it completes.
+        navHostFragment.childFragmentManager.addOnBackStackChangedListener(object : FragmentManager.OnBackStackChangedListener {
+            override fun onBackStackChanged() = applyHostTopMargin()
+            override fun onBackStackChangeCommitted(fragment: Fragment, pop: Boolean) = applyHostTopMargin()
+        })
         binding.navView.setupWithNavController(navController)
         binding.navView.setOnItemSelectedListener { item ->
             if (supportFragmentManager.backStackEntryCount > 0) closeSearch()
-            NavigationUI.onNavDestinationSelected(item, navController)
+            // The map is a surface: the default fade tears it for a frame, so it is entered and left without animation.
+            val toMap = item.itemId == R.id.navigationMap
+            val fromMap = navController.currentDestination?.id == R.id.navigationMap
+            if (toMap || fromMap) {
+                val options = NavOptions.Builder()
+                    .setLaunchSingleTop(true)
+                    .setRestoreState(true)
+                    .setPopUpTo(navController.graph.findStartDestination().id, inclusive = false, saveState = true)
+                    .build()
+                runCatching { navController.navigate(item.itemId, null, options) }
+            } else {
+                NavigationUI.onNavDestinationSelected(item, navController)
+            }
             true
         }
 
@@ -271,6 +292,14 @@ class MainActivity : AppCompatActivity() {
             )
             openLink(intent)
         }
+    }
+
+    private var statusBarInset = 0
+
+    // The map runs under the status bar and pads its own controls (MapFragment); the other screens sit below it.
+    private fun applyHostTopMargin() {
+        val mapShown = navController.currentDestination?.id == R.id.navigationMap
+        binding.navHostFragment.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = if (mapShown) 0 else statusBarInset }
     }
 
     override fun onNewIntent(intent: Intent) {

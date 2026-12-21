@@ -36,11 +36,25 @@
         <item name="colorMyBackground">@color/md_theme_light_background</item>
         <item name="colorMyContainer">?colorPrimaryContainer</item>
         <item name="colorOnMyContainer">?colorOnPrimaryContainer</item>
+        <item name="textAppearanceHeadlineLarge">@style/TextAppearance.Transi.HeadlineLarge</item>
+        <item name="textAppearanceHeadlineMedium">@style/TextAppearance.Transi.HeadlineMedium</item>
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.Transi.HeadlineSmall</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.Transi.TitleLarge</item>
     </style>
 
     <style name="Theme.Transi.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+    </style>
+
+    <!-- Title row of the main tabs (Trip planner, Table, Timetables): headline-medium, bold as the titles were. -->
+    <style name="Widget.Transi.ScreenTitle" parent="">
+        <item name="android:textAppearance">?attr/textAppearanceHeadlineMedium</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:accessibilityHeading" tools:targetApi="p">true</item>
     </style>
 
     <style name="Theme.Transi.AppBarOverlay" parent="ThemeOverlay.AppCompat.Dark.ActionBar" tools:keep="@style/Theme_Transi_AppBarOverlay" />
