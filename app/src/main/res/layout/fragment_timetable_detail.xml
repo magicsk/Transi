@@ -71,7 +71,7 @@
                 android:id="@+id/TimetableDetailHours"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:divider="?android:attr/listDivider"
+                android:divider="@drawable/divider"
                 android:orientation="vertical"
                 android:paddingBottom="16dp"
                 android:showDividers="middle" />

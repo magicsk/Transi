@@ -4,7 +4,6 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.Animatable
-import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.annotation.DrawableRes
@@ -17,7 +16,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
-import com.google.android.material.color.MaterialColors
+import com.google.android.material.shape.ShapeAppearanceModel
 import eu.magicsk.transi.R
 import eu.magicsk.transi.data.models.MHDTableData
 import eu.magicsk.transi.data.models.MHDTableVehicle
@@ -104,10 +103,10 @@ class MHDTableAdapter(
             val small = 3f.dpToPx(context).toFloat()
             val top = if (position == 0) large else small
             val bottom = if (position == itemCount - 1) large else small
-            MHDTableListLayout.background = GradientDrawable().apply {
-                setColor(MaterialColors.getColor(root, com.google.android.material.R.attr.colorSurface))
-                cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
-            }
+            MHDTableListLayout.shapeAppearanceModel = ShapeAppearanceModel.builder()
+                .setTopLeftCornerSize(top).setTopRightCornerSize(top)
+                .setBottomLeftCornerSize(bottom).setBottomRightCornerSize(bottom)
+                .build()
 
             customizeLineText(MHDTableListLineNum, item.line, context, root.resources)
             // Setting the same text again would restart the marquee on every refresh.

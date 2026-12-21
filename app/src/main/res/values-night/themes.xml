@@ -27,15 +27,11 @@
         <item name="colorOnSurfaceInverse">@color/md_theme_dark_inverseOnSurface</item>
         <item name="colorSurfaceInverse">@color/md_theme_dark_inverseSurface</item>
         <item name="colorPrimaryInverse">@color/md_theme_dark_primaryInverse</item>
-        <item name="colorPrimaryVariant">@color/red_700</item>
-        <item name="colorSecondaryVariant">@color/secondary_200</item>
         <item name="colorAccent">?colorPrimary</item>
         <!-- Customize your theme here. -->
         <item name="android:textColor">?colorOnBackground</item>
         <item name="android:windowBackground">@color/black</item>
         <item name="colorMyBackground">@color/black</item>
-        <item name="colorMyContainer">?colorPrimary</item>
-        <item name="colorOnMyContainer">?colorOnPrimary</item>
         <item name="textAppearanceHeadlineLarge">@style/TextAppearance.Transi.HeadlineLarge</item>
         <item name="textAppearanceHeadlineMedium">@style/TextAppearance.Transi.HeadlineMedium</item>
         <item name="textAppearanceHeadlineSmall">@style/TextAppearance.Transi.HeadlineSmall</item>
