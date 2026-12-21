@@ -15,7 +15,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
-import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
@@ -47,6 +46,7 @@ import eu.magicsk.transi.util.MapTalkBackView
 import eu.magicsk.transi.util.hasLocationPermission
 import eu.magicsk.transi.util.isDarkTheme
 import eu.magicsk.transi.util.onUserMove
+import eu.magicsk.transi.util.showMessage
 import eu.magicsk.transi.util.startMaps
 import eu.magicsk.transi.util.useTransportTiles
 import eu.magicsk.transi.view_models.MainViewModel
@@ -155,7 +155,7 @@ class MapFragment : Fragment(R.layout.fragment_map) {
             when {
                 follow -> setFollow(false)
                 mainViewModel.actualLocation.value == null ->
-                    Toast.makeText(requireContext(), R.string.no_location, Toast.LENGTH_SHORT).show()
+                    binding.root.showMessage(R.string.no_location, anchor = binding.mapLocationButton)
                 else -> setFollow(true)
             }
         }

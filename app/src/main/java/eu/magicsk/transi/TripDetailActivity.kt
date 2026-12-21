@@ -17,7 +17,6 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -72,6 +71,7 @@ import eu.magicsk.transi.util.isDarkTheme
 import eu.magicsk.transi.util.onUserMove
 import eu.magicsk.transi.util.padUnderStatusBar
 import eu.magicsk.transi.util.seasonPass
+import eu.magicsk.transi.util.showMessage
 import eu.magicsk.transi.util.startMaps
 import eu.magicsk.transi.util.useTransportTiles
 import eu.magicsk.transi.util.vehicleIcon
@@ -340,7 +340,7 @@ class TripDetailActivity : AppCompatActivity() {
     private fun showMyLocation() {
         val location = map?.locationComponent?.lastKnownLocation
         if (location == null) {
-            Toast.makeText(this, R.string.no_location, Toast.LENGTH_SHORT).show()
+            showMessage(R.string.no_location)
             return
         }
         focus = null

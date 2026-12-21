@@ -38,8 +38,6 @@
     <string name="tripDuration">%1$s min</string>
 
     <string name="error">Error</string>
-    <string name="unknownError">Something went wrong…</string>
-    <string name="ops">Ops…</string>
 
     <string name="picture_of_vehicle">Picture of vehicle</string>
     <string name="stuck">Stuck</string>

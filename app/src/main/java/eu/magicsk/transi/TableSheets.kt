@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -23,6 +22,7 @@ import eu.magicsk.transi.data.models.clockText
 import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.databinding.SheetDepartureActionsBinding
 import eu.magicsk.transi.databinding.SheetServiceInfoBinding
+import eu.magicsk.transi.util.showMessage
 import eu.magicsk.transi.view_models.MainViewModel
 import eu.magicsk.transi.view_models.TableViewModel
 
@@ -108,8 +108,9 @@ class DepartureActionsSheet : BottomSheetDialogFragment(R.layout.sheet_departure
         LiveUpdatesService.follow(requireContext(), departure, stop)
     }
 
+    // On the activity: the sheet is dismissed right after, and a message inside its window would go with it.
     private fun explainNotificationsOff() {
-        Toast.makeText(requireContext(), R.string.live_updates_notifications_off, Toast.LENGTH_LONG).show()
+        activity?.showMessage(R.string.live_updates_notifications_off, long = true)
     }
 
     companion object {

@@ -7,7 +7,6 @@ import android.text.format.Formatter
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.View
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
@@ -36,6 +35,7 @@ import eu.magicsk.transi.util.Prefs
 import eu.magicsk.transi.util.favoriteStopIds
 import eu.magicsk.transi.util.readCachedStops
 import eu.magicsk.transi.util.seasonPass
+import eu.magicsk.transi.util.showMessage
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -327,7 +327,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
             if (valid) {
                 reset.isVisible = url.isNotEmpty()
             } else {
-                Toast.makeText(requireContext(), R.string.settings_api_url_invalid, Toast.LENGTH_SHORT).show()
+                requireView().showMessage(R.string.settings_api_url_invalid)
             }
             valid
         }

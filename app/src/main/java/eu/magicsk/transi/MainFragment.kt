@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
@@ -28,6 +27,7 @@ import eu.magicsk.transi.adapters.MHDTableAdapter
 import eu.magicsk.transi.databinding.FragmentMainBinding
 import eu.magicsk.transi.repository.LiveBoard.Status
 import eu.magicsk.transi.util.Prefs
+import eu.magicsk.transi.util.showMessage
 import eu.magicsk.transi.view_models.MainViewModel
 import eu.magicsk.transi.view_models.TableViewModel
 import kotlinx.coroutines.Job
@@ -200,7 +200,8 @@ class MainFragment : Fragment() {
         }
     }
 
-    private fun toast(message: Int) = Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+    // Above the search bar, which it would otherwise cover.
+    private fun toast(message: Int) = _binding?.let { it.root.showMessage(message, anchor = it.MHDTableSearchBar) }
 
     private fun updateTitle() {
         val binding = _binding ?: return

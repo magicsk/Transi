@@ -8,7 +8,6 @@ import android.text.TextUtils
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.core.view.WindowCompat
@@ -47,6 +46,7 @@ import eu.magicsk.transi.repository.ScheduledTrips
 import eu.magicsk.transi.data.remote.responses.idsbk.StopGps
 import eu.magicsk.transi.util.isActualLocation
 import eu.magicsk.transi.util.plannedStopName
+import eu.magicsk.transi.util.showMessage
 import eu.magicsk.transi.view_models.MainViewModel
 import eu.magicsk.transi.view_models.TripPlannerState
 import eu.magicsk.transi.view_models.TripPlannerViewModel
@@ -206,7 +206,7 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
             val arrival = viewModel.state.value?.arrivalDeparture != ArrivalDeparture.ARRIVAL
             viewModel.setArrivalDeparture(if (arrival) ArrivalDeparture.ARRIVAL else ArrivalDeparture.DEPARTURE)
             val message = if (arrival) R.string.trip_planner_set_arrival else R.string.trip_planner_set_departure
-            Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+            view.showMessage(message, anchor = binding.TripPlannerSearch)
         }
 
         // Pickers shown before a configuration change come back without their listeners.
@@ -323,7 +323,7 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
     private fun openTypeAhead(binding: FragmentTripPlannerBinding, field: EditText, origin: String) {
         if (stopList.isEmpty()) {
             field.clearFocus()
-            Toast.makeText(requireContext(), R.string.no_connection, Toast.LENGTH_SHORT).show()
+            binding.root.showMessage(R.string.no_connection, anchor = binding.TripPlannerSearch)
             return
         }
         val fragments = requireActivity().supportFragmentManager

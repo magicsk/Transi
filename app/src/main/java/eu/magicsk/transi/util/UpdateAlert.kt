@@ -1,13 +1,12 @@
 package eu.magicsk.transi.util
 
+import android.app.Dialog
 import android.content.ActivityNotFoundException
+import android.content.DialogInterface
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
-import android.widget.Toast
-import android.widget.Toast.LENGTH_LONG
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.core.view.isVisible
@@ -20,6 +19,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import eu.magicsk.transi.R
 import eu.magicsk.transi.databinding.AlertBinding
 import io.noties.markwon.Markwon
@@ -182,8 +182,7 @@ class UpdateViewModel : ViewModel() {
 }
 
 class UpdateAlert : DialogFragment() {
-    private var _binding: AlertBinding? = null
-    private val binding get() = _binding!!
+    private var binding: AlertBinding? = null
     private val viewModel: UpdateViewModel by viewModels()
     private val apkFile
         get() = File(
@@ -191,81 +190,85 @@ class UpdateAlert : DialogFragment() {
             "eu.magicsk.transi.${requireArguments().getString(ARG_VERSION)}.apk"
         )
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
-        dialog!!.window?.setBackgroundDrawableResource(R.drawable.round_shape)
-        _binding = AlertBinding.inflate(inflater, container, false)
-        return binding.root
-    }
-
-    override fun onStart() {
-        super.onStart()
-        val width = (resources.displayMetrics.widthPixels * 0.875).toInt()
-        dialog!!.window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
-    }
-
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        viewModel.state.observe(viewLifecycleOwner, ::render)
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.installNow.collect { install() } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Observers first run once the fragment is started, after DialogFragment showed the dialog and made its buttons.
+        viewModel.state.observe(this, ::render)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.installNow.collect { install() } }
         }
+    }
+
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        // Not layoutInflater: a DialogFragment's own inflater would create the dialog again.
+        val binding = AlertBinding.inflate(LayoutInflater.from(requireContext()))
+        this.binding = binding
+        return MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.new_version)
+            .setView(binding.root)
+            // The buttons get their actions in render: one set here would also close the dialog on every tap.
+            .setPositiveButton(R.string.update, null)
+            .setNegativeButton(R.string.cancel, null)
+            .create()
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
-        _binding = null
+        binding = null
     }
 
     // Renders from scratch, because a recreated dialog starts from the layout in whatever state the download is.
     private fun render(state: UpdateViewModel.State) {
+        val dialog = dialog as? AlertDialog ?: return
+        val binding = binding ?: return
+        val confirm = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+        val cancel = dialog.getButton(DialogInterface.BUTTON_NEGATIVE)
         // A stray back press or outside tap would silently drop the download; Cancel stays the way to stop it.
         isCancelable = state !is UpdateViewModel.State.Downloading
-        binding.apply {
-            when (state) {
-                UpdateViewModel.State.Notes -> {
-                    AlertTitle.text = getString(R.string.new_version)
-                    Markwon.create(requireContext())
-                        .setMarkdown(AlertText, requireArguments().getString(ARG_CHANGELOG).orEmpty())
-                    AlertCancelButton.isVisible = true
-                    AlertCancelButton.setOnClickListener { dismissNow() }
-                    AlertConfirmButton.text = getString(R.string.update)
-                    AlertConfirmButton.setOnClickListener {
-                        val args = requireArguments()
-                        viewModel.download(
-                            args.getString(ARG_URL).orEmpty(),
-                            apkFile,
-                            args.getLong(ARG_SIZE, -1).takeIf { it >= 0 },
-                            args.getString(ARG_DIGEST)
-                        )
-                    }
+        when (state) {
+            UpdateViewModel.State.Notes -> {
+                dialog.setTitle(R.string.new_version)
+                Markwon.create(requireContext())
+                    .setMarkdown(binding.AlertText, requireArguments().getString(ARG_CHANGELOG).orEmpty())
+                cancel.isVisible = true
+                cancel.setOnClickListener { dismissNow() }
+                confirm.setText(R.string.update)
+                confirm.setOnClickListener {
+                    val args = requireArguments()
+                    viewModel.download(
+                        args.getString(ARG_URL).orEmpty(),
+                        apkFile,
+                        args.getLong(ARG_SIZE, -1).takeIf { it >= 0 },
+                        args.getString(ARG_DIGEST)
+                    )
                 }
-                is UpdateViewModel.State.Downloading -> {
-                    AlertTitle.text = getString(R.string.update_in_progress)
-                    AlertText.text = getString(R.string.downloading, "${state.percent}%")
-                    AlertProgress.isVisible = true
-                    AlertProgress.progress = state.percent
-                    AlertConfirmButton.isVisible = false
-                    AlertCancelButton.isVisible = true
-                    // Dismissing clears the view model, which closes the connection and cancels the download.
-                    AlertCancelButton.setOnClickListener { dismiss() }
-                }
-                UpdateViewModel.State.Downloaded -> {
-                    // The notes were read here, so What's New won't repeat them after the update.
-                    Prefs.get(requireContext()).edit { putString(Prefs.CHANGELOG_VERSION, requireArguments().getString(ARG_VERSION)) }
-                    AlertTitle.text = getString(R.string.update_downloaded)
-                    AlertText.text = getString(R.string.finish_update)
-                    AlertProgress.isVisible = true
-                    AlertProgress.progress = 100
-                    AlertConfirmButton.text = getString(R.string.install)
-                    AlertConfirmButton.isVisible = true
-                    AlertConfirmButton.setOnClickListener { install() }
-                    AlertCancelButton.isVisible = false
-                }
-                UpdateViewModel.State.Failed -> {
-                    Toast.makeText(requireContext(), R.string.update_failed, LENGTH_LONG).show()
-                    // The failure may be delivered while the activity is saving its state, when a normal dismiss would throw.
-                    dismissAllowingStateLoss()
-                }
+            }
+            is UpdateViewModel.State.Downloading -> {
+                dialog.setTitle(R.string.update_in_progress)
+                binding.AlertText.text = getString(R.string.downloading, "${state.percent}%")
+                binding.AlertProgress.isVisible = true
+                binding.AlertProgress.progress = state.percent
+                confirm.isVisible = false
+                cancel.isVisible = true
+                // Dismissing clears the view model, which closes the connection and cancels the download.
+                cancel.setOnClickListener { dismiss() }
+            }
+            UpdateViewModel.State.Downloaded -> {
+                // The notes were read here, so What's New won't repeat them after the update.
+                Prefs.get(requireContext()).edit { putString(Prefs.CHANGELOG_VERSION, requireArguments().getString(ARG_VERSION)) }
+                dialog.setTitle(R.string.update_downloaded)
+                binding.AlertText.text = getString(R.string.finish_update)
+                binding.AlertProgress.isVisible = true
+                binding.AlertProgress.progress = 100
+                confirm.setText(R.string.install)
+                confirm.isVisible = true
+                confirm.setOnClickListener { install() }
+                cancel.isVisible = false
+            }
+            UpdateViewModel.State.Failed -> {
+                activity?.showMessage(R.string.update_failed, long = true)
+                // The failure may be delivered while the activity is saving its state, when a normal dismiss would throw.
+                dismissAllowingStateLoss()
             }
         }
     }
@@ -275,7 +278,7 @@ class UpdateAlert : DialogFragment() {
         val context = requireContext()
         // The system may clear the cache while the Install button waits.
         if (!apkFile.exists()) {
-            Toast.makeText(context, R.string.update_failed, LENGTH_LONG).show()
+            activity?.showMessage(R.string.update_failed, long = true)
             dismissAllowingStateLoss()
             return
         }
@@ -287,7 +290,7 @@ class UpdateAlert : DialogFragment() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             )
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, R.string.update_failed, LENGTH_LONG).show()
+            activity?.showMessage(R.string.update_failed, long = true)
         }
     }
 
