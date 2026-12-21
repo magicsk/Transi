@@ -15,7 +15,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import eu.magicsk.transi.databinding.ActivityStopPickerBinding
 import eu.magicsk.transi.repository.FollowedTrips
 import eu.magicsk.transi.util.TOP_APP_BAR_INSETS
-import eu.magicsk.transi.util.padUnderStatusBar
 import javax.inject.Inject
 
 /** Picks a stop for Settings; the result is its id, -1 for Actual location. */
@@ -33,8 +32,9 @@ class StopPickerActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { root, insets ->
             val bars = insets.getInsets(TOP_APP_BAR_INSETS)
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            // The bar reaches under the status bar; the rest stays clear of the bars and the keyboard.
-            binding.pickerToolbar.padUnderStatusBar(bars)
+            // The bar reaches under the status bar; the root keeps everything, the bar included, clear of the sides,
+            // the navigation bar and the keyboard.
+            binding.pickerToolbar.updatePadding(top = bars.top)
             root.updatePadding(left = bars.left, right = bars.right, bottom = maxOf(bars.bottom, ime.bottom))
             WindowInsetsCompat.CONSUMED
         }
