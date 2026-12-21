@@ -228,6 +228,8 @@ class UpdateAlert : DialogFragment() {
         when (state) {
             UpdateViewModel.State.Notes -> {
                 dialog.setTitle(R.string.new_version)
+                binding.AlertVersion.text = getString(R.string.new_version_message, requireArguments().getString(ARG_VERSION))
+                binding.AlertVersion.isVisible = true
                 Markwon.create(requireContext())
                     .setMarkdown(binding.AlertText, requireArguments().getString(ARG_CHANGELOG).orEmpty())
                 cancel.isVisible = true
@@ -245,6 +247,7 @@ class UpdateAlert : DialogFragment() {
             }
             is UpdateViewModel.State.Downloading -> {
                 dialog.setTitle(R.string.update_in_progress)
+                binding.AlertVersion.isVisible = false
                 binding.AlertText.text = getString(R.string.downloading, "${state.percent}%")
                 binding.AlertProgress.isVisible = true
                 binding.AlertProgress.progress = state.percent
@@ -257,6 +260,7 @@ class UpdateAlert : DialogFragment() {
                 // The notes were read here, so What's New won't repeat them after the update.
                 Prefs.get(requireContext()).edit { putString(Prefs.CHANGELOG_VERSION, requireArguments().getString(ARG_VERSION)) }
                 dialog.setTitle(R.string.update_downloaded)
+                binding.AlertVersion.isVisible = false
                 binding.AlertText.text = getString(R.string.finish_update)
                 binding.AlertProgress.isVisible = true
                 binding.AlertProgress.progress = 100

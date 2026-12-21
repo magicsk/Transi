@@ -1,13 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The update dialog's content under its Material 3 title: only the weighted text area gives up height when the dialog
-     would outgrow the screen, so long release notes scroll while the title and buttons stay visible; short notes still
-     wrap to their content. The 24dp sides are the dialog's own padding. -->
+<!-- The update dialog's content under its Material 3 title: the version, then the notes. Only the weighted text area
+     gives up height when the dialog would outgrow the screen, so long release notes scroll while the title, version and
+     buttons stay visible; short notes still wrap to their content. The 24dp sides are the dialog's own padding. -->
 <LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical">
+
+    <!-- Which version the notes are for; shown only with them. -->
+    <TextView
+        android:id="@+id/AlertVersion"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="?attr/dialogPreferredPadding"
+        android:textAppearance="?attr/textAppearanceBodyLarge"
+        android:textColor="?attr/colorOnSurface"
+        android:visibility="gone" />
 
     <ScrollView
         android:id="@+id/AlertScroll"

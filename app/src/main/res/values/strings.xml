@@ -2,6 +2,7 @@
     <string name="app_name">Transi</string>
 
     <string name="new_version">Update available</string>
+    <string name="new_version_message">New version %1$s available</string>
     <string name="update">Update</string>
     <string name="cancel">Cancel</string>
     <string name="install">Install</string>
