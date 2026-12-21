@@ -50,6 +50,28 @@ class MHDTableAdapter(
             refresh()
         }
     private val expanded = mutableSetOf<String>()
+    private var board: RecyclerView? = null
+
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
+        board = recyclerView
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        if (board === recyclerView) board = null
+    }
+
+    override fun submitList(list: List<MHDTableData>?) = submitList(list, null)
+
+    // RecyclerView keeps the row that was first where it was, so a departure that moves above it (a delay re-sorts the
+    // board) or arrives above it would be laid out off screen, hiding the soonest departures. A board showing its first
+    // row keeps showing it; one scrolled further down stays where it was.
+    override fun submitList(list: List<MHDTableData>?, commitCallback: Runnable?) {
+        val atTop = board?.canScrollVertically(-1) == false
+        super.submitList(list) {
+            if (atTop) board?.scrollToPosition(0)
+            commitCallback?.run()
+        }
+    }
 
     /** Rebinds every row in place: remaining times, corners, platforms and vehicles. */
     fun refresh() = notifyItemRangeChanged(0, itemCount, REFRESH)
