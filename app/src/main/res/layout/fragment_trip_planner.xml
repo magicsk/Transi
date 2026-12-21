@@ -270,7 +270,8 @@
             app:layout_constraintEnd_toStartOf="@id/adPlanBtn"
             app:layout_constraintTop_toTopOf="@id/editTextTo" />
 
-        <!-- Switches between planning for a departure and for an arrival time. -->
+        <!-- Switches between planning for a departure and for an arrival time; selected (filled, finish flag) in arrival
+             mode. -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/adPlanBtn"
             style="@style/Widget.Material3.Button.IconButton"
@@ -278,7 +279,9 @@
             android:layout_height="48dp"
             android:layout_marginEnd="4dp"
             android:contentDescription="@string/trip_planner_mode"
-            app:icon="@drawable/ic_bus_clock"
+            app:backgroundTint="@color/planner_mode_button_background"
+            app:icon="@drawable/ic_planner_mode"
+            app:iconTint="@color/planner_mode_button_icon"
             app:iconGravity="textStart"
             app:layout_constraintBottom_toBottomOf="@id/editTextTo"
             app:layout_constraintEnd_toEndOf="parent"

@@ -243,6 +243,7 @@ class TripPlannerFragment : Fragment(R.layout.fragment_trip_planner) {
         // Only a saved search's page can be removed, not the New trip page or a search that found nothing.
         binding.TripPlannerRemoveBtn.isVisible = state.criteria != null && state.recents.any { it.id == state.searchId }
         val mode = modeTitle(state)
+        binding.adPlanBtn.isSelected = state.arrivalDeparture == ArrivalDeparture.ARRIVAL
         ViewCompat.setStateDescription(binding.adPlanBtn, mode)
         binding.adPlanBtn.tooltipText = mode
         val date = if (state.customDate) state.date.atZone(BRATISLAVA).format(dateButtonFormat) else getString(R.string.trip_planner_now)

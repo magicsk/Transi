@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The trip planner's departure/arrival button: the departure board when planning by departure time, a finish flag
+     when planning by arrival time (selected). -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_arrival" android:state_selected="true" />
+    <item android:drawable="@drawable/ic_bus_clock" />
+</selector>
