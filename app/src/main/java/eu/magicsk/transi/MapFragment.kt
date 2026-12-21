@@ -1,5 +1,7 @@
 package eu.magicsk.transi
 
+import android.animation.Animator
+import android.animation.AnimatorSet
 import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -280,6 +282,10 @@ class MapFragment : Fragment(R.layout.fragment_map) {
             }
         }
     }
+
+    // The map is never faded in or out by a tab switch. A tab restored from its saved state brings back the fade it was
+    // opened with, and the fragment transaction gives the outgoing map that fade too; an empty animator ends it at once.
+    override fun onCreateAnimator(transit: Int, enter: Boolean, nextAnim: Int): Animator? = if (nextAnim != 0) AnimatorSet() else null
 
     /** Fades the map in once, the first time its tiles have drawn or the fallback runs out. */
     private fun revealMap() {
