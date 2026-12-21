@@ -592,9 +592,11 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         }
     }
 
-    // Mutated: tinting the shared drawable state would tint every other ic_marker too.
+    // Mutated: tinting the shared drawable state would tint every other ic_marker too. The app's red, not the wallpaper
+    // color, in the tone that stands out on the light or the dark tiles.
     private fun stopIcon(): Bitmap = ContextCompat.getDrawable(requireContext(), R.drawable.ic_marker)!!.mutate().let { drawable ->
-        drawable.setTint(ContextCompat.getColor(requireContext(), R.color.md_theme_light_primary))
+        val red = if (isDarkTheme(resources)) R.color.md_theme_dark_primary else R.color.md_theme_light_primary
+        drawable.setTint(ContextCompat.getColor(requireContext(), red))
         drawable.toBitmap()
     }
 
