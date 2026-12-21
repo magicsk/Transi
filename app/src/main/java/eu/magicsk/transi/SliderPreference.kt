@@ -16,6 +16,8 @@ class SliderPreference @JvmOverloads constructor(context: Context, attrs: Attrib
 
     override fun onBindViewHolder(holder: PreferenceViewHolder) {
         super.onBindViewHolder(holder)
+        // The row's arrow keys would move the hidden seek bar behind the slider's back; the slider takes them itself.
+        holder.itemView.setOnKeyListener(null)
         val slider = holder.findViewById(R.id.preferenceSlider) as? Slider ?: return
         slider.clearOnChangeListeners()
         slider.clearOnSliderTouchListeners()

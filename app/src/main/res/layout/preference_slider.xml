@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SliderPreference: the title (which shows the value) over a Material slider whose track lines up with the text
-     (the slider insets its track by 14dp). seekbar_value only satisfies SeekBarPreference, which hides it. -->
+     (the slider insets its track by 14dp). The hidden seekbar and seekbar_value only satisfy SeekBarPreference. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -36,6 +36,12 @@
         android:layout_marginHorizontal="6dp"
         app:labelBehavior="gone"
         app:tickVisibilityMode="hidden" />
+
+    <SeekBar
+        android:id="@id/seekbar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:visibility="gone" />
 
     <TextView
         android:id="@id/seekbar_value"
