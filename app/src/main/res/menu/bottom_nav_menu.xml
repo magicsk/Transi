@@ -8,17 +8,17 @@
 
     <item
         android:id="@+id/navigationTable"
-        android:icon="@drawable/ic_bus_clock"
+        android:icon="@drawable/ic_bus_clock_nav"
         android:title="Table"/>
 
     <item
         android:id="@+id/navigationTimetables"
-        android:icon="@drawable/ic_bus"
+        android:icon="@drawable/ic_bus_nav"
         android:title="Timetables"/>
 
     <item
         android:id="@+id/navigationMap"
-        android:icon="@drawable/ic_map"
+        android:icon="@drawable/ic_map_nav"
         android:title="@string/map_tab"/>
 
 </menu>
