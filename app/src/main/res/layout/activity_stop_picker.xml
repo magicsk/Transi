@@ -15,20 +15,14 @@
 
     <EditText
         android:id="@+id/pickerSearch"
+        style="@style/Widget.Transi.SearchField"
+        android:autofillHints="none"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
         android:layout_marginBottom="8dp"
-        android:autofillHints="none"
-        android:background="@drawable/round_shape_50"
-        android:backgroundTint="?attr/colorSurfaceContainerHigh"
         android:hint="@string/search"
-        android:inputType="textNoSuggestions"
-        android:minHeight="56dp"
-        android:paddingHorizontal="24dp"
-        android:paddingVertical="12dp"
-        android:singleLine="true"
-        android:textAppearance="?attr/textAppearanceBodyLarge" />
+        android:minHeight="56dp" />
 
     <androidx.fragment.app.FragmentContainerView
         android:id="@+id/pickerContainer"

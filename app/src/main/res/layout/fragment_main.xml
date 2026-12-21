@@ -198,26 +198,20 @@
         app:layout_constraintBottom_toBottomOf="parent">
 
         <EditText
-            android:background="@drawable/round_shape_50"
-            android:hint="@string/search"
             android:id="@+id/editText"
-            android:inputType="textNoSuggestions"
+            style="@style/Widget.Transi.SearchField"
+            android:autofillHints="none"
+            android:hint="@string/search"
             android:layout_height="wrap_content"
             android:layout_width="0dp"
             android:layout_marginStart="10dp"
             android:layout_marginVertical="10dp"
-            android:lines="1"
-            android:minHeight="48dp"
-            android:paddingVertical="10dp"
-            android:paddingHorizontal="15dp"
-            android:singleLine="true"
             android:transitionName="original_editText"
             android:selectAllOnFocus="true"
-            android:autofillHints="none"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toStartOf="@id/positionBtn"
-            app:layout_constraintTop_toTopOf="parent"/>
+            app:layout_constraintTop_toTopOf="parent" />
 
         <com.google.android.material.button.MaterialButton
             android:layout_height="56dp"

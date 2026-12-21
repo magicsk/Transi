@@ -15,6 +15,23 @@
         <item name="navigationIconTint">?attr/colorOnSurface</item>
     </style>
 
+    <!-- A stop search field with the Material 3 search bar look: a pill in the cards' color with the search icon inside,
+         body large text and the hint in the variant color. -->
+    <style name="Widget.Transi.SearchField" parent="">
+        <item name="android:background">@drawable/round_shape_50</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:drawableStart">@drawable/ic_search</item>
+        <item name="android:drawablePadding">12dp</item>
+        <item name="android:textAppearance">?attr/textAppearanceBodyLarge</item>
+        <item name="android:textColorHint">?attr/colorOnSurfaceVariant</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:inputType">textNoSuggestions</item>
+    </style>
+
     <!-- A confirmation that destroys data: the icon above the centered title and the confirming button in the error
          color. -->
     <style name="ThemeOverlay.Transi.DestructiveDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog.Centered">
