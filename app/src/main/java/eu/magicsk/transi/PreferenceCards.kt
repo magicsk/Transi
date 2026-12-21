@@ -80,7 +80,7 @@ private class CardDecoration(
         if (view.background !== background.drawable) view.background = background.drawable
     }
 
-    /** The card colour, rounded, with a ripple confined to it. */
+    /** The card color, rounded, with a ripple confined to it. */
     private fun cardDrawable(view: View, corners: Corners): RippleDrawable {
         val shape = ShapeAppearanceModel.builder()
             .setTopLeftCornerSize(corners.top).setTopRightCornerSize(corners.top)
