@@ -5,6 +5,9 @@
     <style name="Widget.Transi.TopAppBar" parent="Widget.Material3.Toolbar">
         <item name="android:background">?attr/colorMyBackground</item>
         <item name="android:minHeight">64dp</item>
+        <!-- The bar's minimum height includes the status bar padding, so its content is only as tall as its back button;
+             a button as tall as the bar keeps the arrow and the title on one center line. -->
+        <item name="maxButtonHeight">64dp</item>
         <item name="titleTextAppearance">?attr/textAppearanceTitleLarge</item>
         <item name="titleTextColor">?attr/colorOnSurface</item>
         <item name="navigationIcon">@drawable/ic_arrow_back</item>
