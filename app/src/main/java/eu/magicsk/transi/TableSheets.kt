@@ -108,9 +108,11 @@ class DepartureActionsSheet : BottomSheetDialogFragment(R.layout.sheet_departure
         LiveUpdatesService.follow(requireContext(), departure, stop)
     }
 
-    // On the activity: the sheet is dismissed right after, and a message inside its window would go with it.
+    // On the activity: the sheet is dismissed right after, and a message inside its window would go with it. Above the
+    // Table's search bar, like the Table's own messages; on the map, which has none, above the bottom bar.
     private fun explainNotificationsOff() {
-        activity?.showMessage(R.string.live_updates_notifications_off, long = true)
+        val searchBar = parentFragment?.view?.findViewById<View>(R.id.MHDTableSearchBar)?.takeIf { it.isShown }
+        activity?.showMessage(R.string.live_updates_notifications_off, anchor = searchBar, long = true)
     }
 
     companion object {

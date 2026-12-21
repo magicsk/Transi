@@ -28,6 +28,8 @@
         <item name="colorSurfaceInverse">@color/md_theme_dark_inverseSurface</item>
         <item name="colorPrimaryInverse">@color/md_theme_dark_primaryInverse</item>
         <item name="colorAccent">?colorPrimary</item>
+        <item name="snackbarStyle">@style/Widget.Transi.Snackbar</item>
+        <item name="snackbarTextViewStyle">@style/Widget.Transi.Snackbar.TextView</item>
         <!-- Customize your theme here. -->
         <item name="android:textColor">?colorOnBackground</item>
         <item name="android:windowBackground">@color/neutral_10</item>

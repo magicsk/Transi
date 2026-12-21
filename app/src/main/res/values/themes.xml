@@ -28,6 +28,8 @@
         <item name="colorOnSurfaceInverse">@color/md_theme_light_inverseOnSurface</item>
         <item name="colorPrimaryInverse">@color/md_theme_light_primaryInverse</item>
         <item name="colorAccent">?colorPrimary</item>
+        <item name="snackbarStyle">@style/Widget.Transi.Snackbar</item>
+        <item name="snackbarTextViewStyle">@style/Widget.Transi.Snackbar.TextView</item>
         <item name="android:windowLightStatusBar">true</item>
         <!-- Customize your theme here. -->
         <item name="android:windowBackground">@color/md_theme_light_background</item>
