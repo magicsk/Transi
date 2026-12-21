@@ -4,23 +4,16 @@ import android.animation.Animator
 import android.animation.AnimatorSet
 import android.animation.ValueAnimator
 import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.os.Bundle
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
-import androidx.core.content.ContextCompat
-import androidx.core.graphics.applyCanvas
-import androidx.core.graphics.createBitmap
-import androidx.core.graphics.drawable.toBitmap
 import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,6 +35,7 @@ import eu.magicsk.transi.data.remote.responses.Stop
 import eu.magicsk.transi.databinding.FragmentMapBinding
 import eu.magicsk.transi.util.DEFAULT_MAP_CENTER
 import eu.magicsk.transi.util.MapCallout
+import eu.magicsk.transi.util.MapPins
 import eu.magicsk.transi.util.MapTalkBackView
 import eu.magicsk.transi.util.hasLocationPermission
 import eu.magicsk.transi.util.isDarkTheme
@@ -75,14 +69,14 @@ import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.iconAnchor
 import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
 import org.maplibre.android.style.layers.PropertyFactory.iconImage
+import org.maplibre.android.style.layers.PropertyFactory.iconOffset
+import org.maplibre.android.style.layers.PropertyFactory.iconSize
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -107,9 +101,14 @@ class MapFragment : Fragment(R.layout.fragment_map) {
     /** The picker's stop whose name the callout shows. */
     private var calloutStop: Stop? = null
     private var tableAdapter: MHDTableAdapter? = null
+    /** The stop whose pin the selected stop's layer shows, larger. */
+    private var highlightedId: Int? = null
+    private var highlightAnimator: ValueAnimator? = null
     private var shownStops: Map<Int, Stop> = emptyMap()
     // MapLibre may reuse a cluster_id for another group once the stops change, so TalkBack keys carry the stops' revision.
     private var stopsRevision = 0
+    /** The stops changed since the map last became idle, so TalkBack's targets are refreshed when it does. */
+    private var stopsDrawPending = false
     private var topInset = 0
     private var boardLive = false
 
@@ -210,6 +209,9 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         callout = null
         calloutStop = null
         tableAdapter = null
+        highlightAnimator?.cancel()
+        highlightAnimator = null
+        highlightedId = null
     }
 
     // The tab runs under the status bar (MainActivity), so the map's controls and the full sheet keep clear of it.
@@ -311,6 +313,13 @@ class MapFragment : Fragment(R.layout.fragment_map) {
                     revealMap()
                 }
             })
+            // Opening or closing a stop regroups the stops once the map draws it; TalkBack reads what is drawn. Only
+            // then: the location dot's compass makes the map idle again with every frame.
+            mapView.addOnDidBecomeIdleListener {
+                if (!stopsDrawPending) return@addOnDidBecomeIdleListener
+                stopsDrawPending = false
+                this.binding?.mapTalkBack?.refresh()
+            }
         }
         viewLifecycleOwner.lifecycleScope.launch {
             delay(1000L)
@@ -320,7 +329,7 @@ class MapFragment : Fragment(R.layout.fragment_map) {
             mapLibreMap.moveCamera(CameraUpdateFactory.newLatLng(LatLng(it.latitude, it.longitude)))
         }
         mapLibreMap.useTransportTiles(isDarkTheme(resources), binding.mapAttribution, layers = {
-            withImage(STOP_ICON, stopIcon())
+            MapPins.KINDS.forEach { withImage(pinImage(it), MapPins.pin(requireContext(), it)) }
             CLUSTER_BUCKETS.forEach { withImage(clusterImage(it), clusterIcon(it)) }
             // As the Google map's clusters: four or more stops within about 50 dp, at every zoom but the closest.
             withSource(
@@ -329,11 +338,7 @@ class MapFragment : Fragment(R.layout.fragment_map) {
                         .withClusterMaxZoom(20).withMaxZoom(21),
                 )
             )
-            withLayer(
-                SymbolLayer(STOP_LAYER, STOPS).withFilter(not(has(POINT_COUNT))).withProperties(
-                    iconImage(STOP_ICON), iconAnchor(Property.ICON_ANCHOR_BOTTOM), iconAllowOverlap(true), iconIgnorePlacement(true),
-                )
-            )
+            withLayer(SymbolLayer(STOP_LAYER, STOPS).withFilter(not(has(POINT_COUNT))).withProperties(*pinProperties()))
             val buckets = CLUSTER_BUCKETS.drop(1).map { stop(it, literal(clusterImage(it))) }
             withLayer(
                 SymbolLayer(CLUSTER_LAYER, STOPS).withFilter(has(POINT_COUNT)).withProperties(
@@ -341,9 +346,14 @@ class MapFragment : Fragment(R.layout.fragment_map) {
                     iconAllowOverlap(true), iconIgnorePlacement(true),
                 )
             )
+            // The open stop, out of the groups, above the rest and larger (highlight).
+            withSource(GeoJsonSource(SELECTED_STOP))
+            withLayer(SymbolLayer(SELECTED_STOP_LAYER, SELECTED_STOP).withProperties(*pinProperties()))
         }) { loaded ->
             if (map !== mapLibreMap) return@useTransportTiles
             style = loaded
+            highlightedId = null
+            shownStops = emptyMap()
             enableMyLocation()
             showStops()
             showRequestedStop()
@@ -367,15 +377,11 @@ class MapFragment : Fragment(R.layout.fragment_map) {
 
     // The list is sorted again with every location fix; the markers change only when the stops do.
     private fun showStops() {
-        val source = style?.getSourceAs<GeoJsonSource>(STOPS) ?: return
+        if (style == null) return
         val shown = stops.filter { it.id > 0 }.associateBy { it.id }
         if (shown.isEmpty() || shown == shownStops) return
         shownStops = shown
-        stopsRevision++
-        source.setGeoJson(FeatureCollection.fromFeatures(shown.values.map { stop ->
-            Feature.fromGeometry(Point.fromLngLat(stop.lng, stop.lat)).apply { addNumberProperty(STOP_ID, stop.id) }
-        }))
-        binding?.mapTalkBack?.refresh()
+        highlight(stopsChanged = true)
     }
 
     /** A tap on a cluster zooms into it, on a stop selects it (the picker names it first), elsewhere deselects. */
@@ -384,9 +390,12 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         if (style == null) return false
         val slop = dp(8).toFloat()
         val area = RectF(screen.x - slop, screen.y - slop, screen.x + slop, screen.y + slop)
+        val open = map.queryRenderedFeatures(area, SELECTED_STOP_LAYER).firstNotNullOfOrNull(::stopOf)
         val cluster = map.queryRenderedFeatures(area, CLUSTER_LAYER).firstOrNull()?.geometry() as? Point
         val stop = map.queryRenderedFeatures(area, STOP_LAYER).firstNotNullOfOrNull(::stopOf)
         when {
+            // In the order they are drawn, top first.
+            open != null -> tapStop(open)
             cluster != null -> openCluster(cluster)
             stop != null -> tapStop(stop)
             isPicker -> hideCallout()
@@ -411,12 +420,14 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         val map = map ?: return
         val point = LatLng(stop.lat, stop.lng)
         calloutStop = stop
-        callout?.show(point, stop.name, stopIconHeight().toFloat())
+        highlight()
+        callout?.show(point, stop.name, MapPins.height(requireContext()) * MapPins.SELECTED_SCALE)
         map.animateCamera(CameraUpdateFactory.newLatLng(point))
     }
 
     private fun hideCallout() {
         calloutStop = null
+        highlight()
         callout?.hide()
     }
 
@@ -428,8 +439,10 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         val view = binding?.mapTalkBack ?: return emptyList()
         if (style == null) return emptyList()
         val screen = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
-        val iconHeight = stopIconHeight()
-        return map.queryRenderedFeatures(screen, CLUSTER_LAYER, STOP_LAYER).mapNotNull { feature ->
+        val pinWidth = MapPins.width(requireContext())
+        val pinHeight = MapPins.height(requireContext())
+        val minTarget = dp(48)
+        return map.queryRenderedFeatures(screen, CLUSTER_LAYER, SELECTED_STOP_LAYER, STOP_LAYER).mapNotNull { feature ->
             val point = feature.geometry() as? Point ?: return@mapNotNull null
             val at = map.projection.toScreenLocation(LatLng(point.latitude(), point.longitude()))
             val x = at.x.roundToInt()
@@ -443,9 +456,11 @@ class MapFragment : Fragment(R.layout.fragment_map) {
                 ) { openCluster(point) }
             } else {
                 val stop = stopOf(feature) ?: return@mapNotNull null
-                MapTalkBackView.Target("stop ${stop.id}", stop.name, Rect(x - iconHeight / 2, y - iconHeight, x + iconHeight / 2, y)) {
-                    tapStop(stop)
-                }
+                // The pin, from its tip up, but never smaller than a 48 dp touch target.
+                val scale = if (stop.id == highlightedId) MapPins.SELECTED_SCALE else 1f
+                val half = maxOf((pinWidth * scale).roundToInt(), minTarget) / 2
+                val top = y - maxOf((pinHeight * scale).roundToInt(), minTarget)
+                MapTalkBackView.Target("stop ${stop.id}", stop.name, Rect(x - half, top, x + half, y)) { tapStop(stop) }
             }
         }
     }
@@ -484,6 +499,7 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         binding.mapSheetStopName.text = stop.name
         tableAdapter?.platformLabels = stop.platform_labels
         tableViewModel.setStop(stop)
+        highlight()
         // Also while it slides away, so a stop tapped meanwhile keeps it open.
         if (sheet.state != BottomSheetBehavior.STATE_EXPANDED) sheet.state = BottomSheetBehavior.STATE_HALF_EXPANDED
         syncBoard()
@@ -498,6 +514,7 @@ class MapFragment : Fragment(R.layout.fragment_map) {
     private fun onSheetClosed() {
         if (selectedStop == null) return
         selectedStop = null
+        highlight()
         syncBoard()
         renderChrome()
     }
@@ -592,41 +609,55 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         }
     }
 
-    // Mutated: tinting the shared drawable state would tint every other ic_marker too. The app's red, not the wallpaper
-    // color, in the tone that stands out on the light or the dark tiles.
-    private fun stopIcon(): Bitmap = ContextCompat.getDrawable(requireContext(), R.drawable.ic_marker)!!.mutate().let { drawable ->
-        val red = if (isDarkTheme(resources)) R.color.md_theme_dark_primary else R.color.md_theme_light_primary
-        drawable.setTint(ContextCompat.getColor(requireContext(), red))
-        drawable.toBitmap()
+    private fun pinImage(kind: String) = "stop-$kind"
+
+    private fun stopFeature(stop: Stop): Feature = Feature.fromGeometry(Point.fromLngLat(stop.lng, stop.lat)).apply {
+        addNumberProperty(STOP_ID, stop.id)
+        addStringProperty(PIN, pinImage(MapPins.kind(stop.type)))
     }
 
-    private fun stopIconHeight() = ContextCompat.getDrawable(requireContext(), R.drawable.ic_marker)?.intrinsicHeight ?: dp(48)
+    // Anchored at the bottom and shifted down by the shadow's room, so the tip marks the stop; a larger pin grows from it.
+    private fun pinProperties() = arrayOf(
+        iconImage(get(PIN)), iconAnchor(Property.ICON_ANCHOR_BOTTOM), iconOffset(arrayOf(0f, MapPins.TIP_PADDING_DP)),
+        iconAllowOverlap(true), iconIgnorePlacement(true),
+    )
 
     /**
-     * The Google map's cluster: a circle in a color from blue to red by size, in a translucent white ring, with the
-     * count or its bucket ("10+").
+     * Shows the stops. iOS grows a selected marker: the open stop (the picker's named one) leaves the groups for its own
+     * layer, above the others, and springs to a larger size; with animations off it is larger at once.
      */
-    private fun clusterIcon(bucket: Int): Bitmap {
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, resources.displayMetrics)
-            typeface = Typeface.DEFAULT_BOLD
+    private fun highlight(stopsChanged: Boolean = false) {
+        val style = style ?: return
+        // Looked up in the shown stops, so an updated stop list moves the grown pin or drops it with its stop.
+        val stop = (if (isPicker) calloutStop else selectedStop)?.id?.let(shownStops::get)
+        val grows = stop?.id != highlightedId
+        if (!grows && !stopsChanged) return
+        highlightedId = stop?.id
+        val rest = shownStops.values.filter { it.id != stop?.id }
+        style.getSourceAs<GeoJsonSource>(STOPS)?.setGeoJson(FeatureCollection.fromFeatures(rest.map(::stopFeature)))
+        style.getSourceAs<GeoJsonSource>(SELECTED_STOP)?.setGeoJson(FeatureCollection.fromFeatures(listOfNotNull(stop?.let(::stopFeature))))
+        stopsRevision++
+        stopsDrawPending = true
+        binding?.mapTalkBack?.refresh()
+        if (!grows) return
+        highlightAnimator?.cancel()
+        highlightAnimator = null
+        val layer = style.getLayerAs<SymbolLayer>(SELECTED_STOP_LAYER) ?: return
+        if (stop == null) return
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            layer.setProperties(iconSize(MapPins.SELECTED_SCALE))
+            return
         }
-        val label = if (bucket < CLUSTER_BUCKETS[CLUSTER_PLUS]) bucket.toString() else "$bucket+"
-        val metrics = text.fontMetrics
-        val size = (max(text.measureText(label), metrics.descent - metrics.ascent) + 2 * dp(11)).roundToInt()
-        val center = size / 2f
-        // Its hue runs from 220° at no stops to 0° at 300 and more.
-        val share = (300 - min(bucket, 300)) / 300f
-        return createBitmap(size, size).applyCanvas {
-            drawCircle(center, center, center, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x80FFFFFF.toInt() })
-            drawCircle(center, center, center - dp(3), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.HSVToColor(floatArrayOf(share * share * 220f, 1f, 0.6f))
-            })
-            drawText(label, center, center - (metrics.ascent + metrics.descent) / 2, text)
+        highlightAnimator = ValueAnimator.ofFloat(1f, MapPins.SELECTED_SCALE).apply {
+            duration = HIGHLIGHT_MS
+            interpolator = OvershootInterpolator()
+            addUpdateListener { layer.setProperties(iconSize(it.animatedValue as Float)) }
+            start()
         }
     }
+
+    private fun clusterIcon(bucket: Int): Bitmap =
+        MapPins.group(requireContext(), if (bucket < CLUSTER_BUCKETS[CLUSTER_PLUS]) bucket.toString() else "$bucket+")
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
@@ -643,7 +674,10 @@ class MapFragment : Fragment(R.layout.fragment_map) {
         private const val STOPS = "stops"
         private const val STOP_LAYER = "stops"
         private const val CLUSTER_LAYER = "clusters"
-        private const val STOP_ICON = "stop"
+        private const val SELECTED_STOP = "selected-stop"
+        private const val SELECTED_STOP_LAYER = "selected-stop"
+        private const val PIN = "pin"
+        private const val HIGHLIGHT_MS = 300L
         private const val STOP_ID = "id"
         private const val POINT_COUNT = "point_count"
         private const val CLUSTER_ID = "cluster_id"
